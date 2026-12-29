@@ -25,7 +25,7 @@ public final class Cutout {
     private static final int SIDE = 320;
     private static final int AREA = SIDE * SIDE;
     private static final int MAX_PIXELS = 12_000_000;
-    // The bundled export has six auxiliary outputs; 1959 is the fused sigmoid, not logits.
+    // The supported export has six auxiliary outputs; 1959 is the fused sigmoid, not logits.
     private static final String OUTPUT = "1959";
 
     private Cutout() {}
@@ -140,14 +140,32 @@ public final class Cutout {
         return values;
     }
 
-    private static byte[] readModel(Context ctx) throws IOException {
-        try (InputStream stream = ctx.getAssets().open("u2netp.onnx")) {
-            ByteArrayOutputStream bytes = new ByteArrayOutputStream(4600000);
-            byte[] block = new byte[32768];
-            int n;
-            while ((n = stream.read(block)) != -1) bytes.write(block, 0, n);
-            return bytes.toByteArray();
+    static void install(Context ctx,android.net.Uri uri)throws Exception {
+        try(InputStream in=ctx.getContentResolver().openInputStream(uri)){
+            if(in==null)throw new IOException("无法读取文件");
+            java.io.BufferedInputStream input=new java.io.BufferedInputStream(in);input.mark(4);
+            boolean apk=input.read()==80&&input.read()==75;input.reset();
+            byte[] model;
+            if(apk){
+                try(var z=new java.util.zip.ZipInputStream(input)){
+                    java.util.zip.ZipEntry entry;
+                    do{entry=z.getNextEntry();if(entry==null)throw new IOException("请选择旧版映简 APK 或 u2netp.onnx");}while(!entry.getName().equals("assets/u2netp.onnx"));
+                    model=verified(z);
+                }
+            }else model=verified(input);
+            try(var out=ctx.openFileOutput("u2netp.onnx",Context.MODE_PRIVATE)){out.write(model);}
         }
+    }
+    static byte[] verified(InputStream stream)throws Exception{
+        ByteArrayOutputStream bytes=new ByteArrayOutputStream();byte[] block=new byte[32768];int n;
+        while((n=stream.read(block))!=-1){if(bytes.size()+n>5000000)throw new IOException("文件太大");bytes.write(block,0,n);}
+        byte[] data=bytes.toByteArray();String hash=new java.math.BigInteger(1,java.security.MessageDigest.getInstance("SHA-256").digest(data)).toString(16);
+        if(!hash.equals("309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8"))throw new IOException("请使用映简 1.6.0 的抠图模型");
+        return data;
+    }
+    private static byte[] readModel(Context ctx) {
+        try(InputStream in=ctx.openFileInput("u2netp.onnx")){return verified(in);}
+        catch(Exception e){throw new IllegalStateException("请到抠图 → 导入模型，选择映简 1.6.0 APK 或原 u2netp.onnx");}
     }
 
     private static float[] predict(Context ctx, int[] guide) throws OrtException, IOException {

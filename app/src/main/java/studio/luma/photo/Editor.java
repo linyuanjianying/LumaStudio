@@ -11,7 +11,7 @@ import org.json.*;
 
 /** Editor state; all mutations run on the same serial worker. */
 final class Editor {
-    static final String[] ADJ={"brightness","contrast","saturation","temperature","tint","highlights","shadows","exposure","sharpen","blur","smooth","vignette","grain"};
+    static final String[] ADJ={"brightness","contrast","saturation","temperature","tint","highlights","shadows","exposure","sharpen","blur","smooth","vignette","grain","hue","levels","gamma","bulge","twirl","drop_shadow"};
     static final String[] FILTER={"auto","mono","noir","film","warm","cool","pastel","vintage"};
     static final Paint QUALITY=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
     final Context ctx;
@@ -19,7 +19,12 @@ final class Editor {
     volatile Bitmap original;
     volatile int version, backward, forward;
     final ArrayDeque<Frame> undo=new ArrayDeque<>(),redo=new ArrayDeque<>();
-    record Frame(Bitmap image, Bitmap restore) {}
+    final Commons commons=new Commons();
+    record Frame(Bitmap image, Bitmap restore,PhotoLayer layer) {
+        Frame(Bitmap image,Bitmap restore){this(image,restore,null);}
+    }
+    void addLayer(Bitmap src,JSONObject a)throws JSONException {commitLayer(PhotoLayer.add(image(),src).edit(a));}
+    void commitLayer(PhotoLayer layer){push(new Frame(layer.render(),current.restore,layer));}
     Editor(Context ctx){this.ctx=ctx.getApplicationContext();}
     static Bitmap decode(ImageDecoder.Source source) throws IOException {
         return ImageDecoder.decodeBitmap(source,(d,i,s)->{
@@ -38,8 +43,10 @@ final class Editor {
     void push(Frame f){
         undo.addLast(current);redo.clear();current=f;
         long used=0;
+        var seen=new java.util.IdentityHashMap<Bitmap,Boolean>();
         var iter=undo.descendingIterator();int n=0;
-        while(iter.hasNext()){Frame old=iter.next();used+=old.image.getAllocationByteCount();if(++n>12||used>110_000_000L)iter.remove();}
+        while(iter.hasNext()){Frame old=iter.next();for(Bitmap item:new Bitmap[]{old.image,old.restore,old.layer==null?null:old.layer.source(),old.layer==null?null:old.layer.base()})
+            if(item!=null&&seen.put(item,true)==null)used+=item.getAllocationByteCount();if(++n>12||used>110_000_000L)iter.remove();}
         changed();
     }
     void move(boolean back){image();var from=back?undo:redo;var to=back?redo:undo;if(from.isEmpty())throw new IllegalStateException(back?"没有可撤销的修改":"没有可重做的修改");to.addLast(current);current=from.removeLast();changed();}
@@ -54,6 +61,14 @@ final class Editor {
         Bitmap b=image(), out;
         Bitmap restore=current.restore;
         switch(op){
+            case "layer_transform","layer_opacity","layer_blend" -> {
+                if(current.layer==null)throw new IllegalStateException("当前没有可调顶层，请添加图片图层");
+                if(a.length()==0)throw new IllegalArgumentException("请至少指定一个参数");
+                commitLayer(current.layer.edit(a));return;
+            }
+            case "retouch" -> out=TouchUp.brush(b,null,a,true);
+            case "refine_mask" -> {out=TouchUp.brush(b,restore,a,false);if(restore==null)restore=b;}
+            case "id_photo" -> {out=TouchUp.photo(ctx,b,a);restore=null;}
             case "draw_layers" -> out=Studio.draw(b,a.getJSONArray("layers"));
             case "subject_effect" -> out=Studio.subject(ctx,b,a);
             case "repair","replace_text","local_adjust" -> out=Studio.patch(b,op,a);

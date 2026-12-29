@@ -15,6 +15,10 @@ else
     AARS=(/root/.gradle/caches/modules-2/files-2.1/com.microsoft.onnxruntime/onnxruntime-android/1.30.0/*/*.aar)
 fi
 [[ ${#AARS[@]} == 1 && -f ${AARS[0]} ]] || { echo 'Expected one cached ONNX Runtime Android 1.30.0 AAR' >&2; exit 1; }
+[[ $# == 0 || ( $# == 1 && $1 == --unsigned ) ]] || exit 2
+ZIPALIGN=${ZIPALIGN:-/usr/bin/zipalign}
+printf '%s  %s\n' e7fb945e402205f6db858d65bb78d2bdb0812317b383976c9e3bceb4862c73f1 "${AARS[0]}" | sha256sum -c -
+export TZ=UTC LC_ALL=C.UTF-8
 mkdir -p build
 TMP=$(mktemp -d "$PWD/build/.luma.XXXXXXXX")
 trap 'rm -rf -- "$TMP"' EXIT
@@ -28,18 +32,25 @@ if m.get('package') != 'studio.luma.photo' or m.find('application').get('{http:/
 PY
 unzip -q "${AARS[0]}" classes.jar jni/arm64-v8a/libonnxruntime{,4j_jni}.so
 mv jni lib
+mkdir assets
+cp "$SRC"/assets/*.{jpg,txt} assets/
 "$AAPT" compile --dir "$SRC/res" -o res.zip
 "$AAPT" link --manifest "$SRC/AndroidManifest.xml" -I "$ANDROID" --java gen \
-    --min-sdk-version 29 --target-sdk-version 35 --version-code 6 --version-name 1.4.0 \
-    -A "$SRC/assets" -0 onnx -o unsigned.apk res.zip
-mapfile -d '' -t sources < <(find "$SRC/java" gen -name '*.java' -type f -print0)
+    --min-sdk-version 29 --target-sdk-version 35 --version-code 9 --version-name 1.7.0 \
+    -A assets -o unsigned.apk res.zip
+mapfile -d '' -t sources < <(find "$SRC/java" gen -name '*.java' -type f -print0 | sort -z)
 javac --release 17 -encoding UTF-8 -proc:none -classpath "$ANDROID:classes.jar" -d classes "${sources[@]}"
 jar cf app.jar -C classes .
 java -Xmx1g -cp "$TOOLS/d8.jar" com.android.tools.r8.D8 --release --min-api 29 \
     --lib "$ANDROID" --output dex app.jar classes.jar
 zip -q -j unsigned.apk dex/classes*.dex
 zip -q -6 unsigned.apk lib/arm64-v8a/*.so
-/usr/bin/zipalign -f 4 unsigned.apk aligned.apk
+"$ZIPALIGN" -f 4 unsigned.apk aligned.apk
+"$ZIPALIGN" -c 4 aligned.apk
+if [[ ${1:-} == --unsigned ]]; then
+    mv aligned.apk ../Luma-unsigned.apk
+    exit 0
+fi
 (
     umask 077
     mkdir -p "$SIGN"
@@ -47,16 +58,11 @@ zip -q -6 unsigned.apk lib/arm64-v8a/*.so
     flock 9
     key="$SIGN/luma.p12"
     pass="$SIGN/password"
-    if [[ ! -e $key && ! -e $pass ]]; then
-        openssl rand -hex 32 > "$pass"
-        keytool -genkeypair -alias luma -keyalg RSA -keysize 3072 -validity 10000 -dname 'CN=Luma Studio' \
-            -storetype PKCS12 -keystore "$key" -storepass:file "$pass" -noprompt
-    fi
     [[ -s $key && -s $pass ]] || { echo "Incomplete signing identity: restore $SIGN from backup" >&2; exit 1; }
     java -jar "$TOOLS/apksigner.jar" sign --ks "$key" --ks-key-alias luma --ks-pass "file:$pass" \
         --v4-signing-enabled false --out Luma.apk aligned.apk
 )
-/usr/bin/zipalign -c 4 Luma.apk
+"$ZIPALIGN" -c 4 Luma.apk
 java -jar "$TOOLS/apksigner.jar" verify --verbose Luma.apk
 chmod 644 Luma.apk
 mv -f Luma.apk ../Luma.apk

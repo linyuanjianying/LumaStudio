@@ -65,7 +65,7 @@ public final class Main extends Activity {
     ScrollView empty;
     TextView status, meta, mcpButton, save, back, next, compare, fit, importButton, gallery, example;
     String tab="调色", tool="", brush="draw", tint="#FF927B";
-    double size=.04;
+    double size=.04,softness=.45;
     int brushVersion;
     Bitmap canvasSource;
     private static final String[] TABS={"调色","滤镜","变换","抠图","画笔","添加"};
@@ -221,7 +221,7 @@ public final class Main extends Activity {
         center.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{int width=Math.min(dp(530),Math.max(1,r-l-dp(40)));if(centered.width!=width){centered.width=width;content.setLayoutParams(centered);}});
         content.addView(eyebrow("照片工作室  /  PHOTO STUDIO"));gap(content,8);
         TextView headline=heading("从一张照片开始",32);headline.setLetterSpacing(-.025f);content.addView(headline);gap(content,8);
-        TextView desc=label("调色、裁剪、离线抠图。改动只作用于画布，不覆盖原图。",15,DIM);desc.setLineSpacing(0,1.25f);content.addView(desc);gap(content,18);
+        TextView desc=label("调色、裁剪、素材合成。改动只作用于画布，不覆盖原图。",15,DIM);desc.setLineSpacing(0,1.25f);content.addView(desc);gap(content,18);
         gallery=action("选择图片",true,()->pick(1));gallery.setTextSize(16);gallery.setMinHeight(dp(54));content.addView(gallery,new LinearLayout.LayoutParams(-1,-2));gap(content,18);
         FrameLayout card=new FrameLayout(this);card.setBackground(Ui.shape(this,TILE,20,0));card.setClipToOutline(true);
         ImageView photo=new ImageView(this);photo.setScaleType(ImageView.ScaleType.CENTER_CROP);photo.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -258,7 +258,7 @@ public final class Main extends Activity {
             meta.setText(String.format(java.util.Locale.ROOT,"%d × %d",b.getWidth(),b.getHeight()));
             String hint=running?switch(session.phase){case "segmenting" -> "正在离线识别主体…";case "saving" -> "正在保存…";
                 case "previewing" -> "正在生成预览…";case "editing" -> PreviewController.label(session.operation)+"…";default -> session.phase;}
-                :stage.comparing?"原图 · 再点对比键可返回编辑图":switch(tool){case "crop" -> "拖出裁剪框，或选择一个比例";case "text" -> "点按画布，放置文字";case "brush" -> "在需要修饰的位置涂画";default -> "双指缩放 · 放大后拖动查看";};
+                :stage.comparing?"原图 · 再点对比键可返回编辑图":switch(tool){case "crop" -> "拖出裁剪框，或选择一个比例";case "text" -> "点按画布，放置文字";case "brush" -> switch(brush){case "line" -> "从细线一端拖到另一端，松手修补";case "heal" -> "涂满杂物并略超边缘，松手修补";case "erase","restore" -> (brush.equals("erase")?"擦除":"恢复")+" · 柔边 "+Math.round(softness*100)+"%";default -> "在需要修饰的位置涂画";};default -> "双指缩放 · 放大后拖动查看";};
             if(!android.text.TextUtils.equals(status.getText(),hint))status.setText(hint);
             status.setTextColor(running||stage.comparing?MINT:DIM);
         }
@@ -273,8 +273,8 @@ public final class Main extends Activity {
     void toast(String t){Toast.makeText(this,t,Toast.LENGTH_SHORT).show();}
     void sample(){work("载入示例…",()->{ed.open(Editor.decode(ImageDecoder.createSource(getAssets(),"sample.jpg")));runOnUiThread(this::newCanvas);});}
     void newCanvas(){canvasSource=ed.original;tab=TABS[0];tool="";stage.reset();pages();refresh();}
-    void pick(int type){if(busy.get()){toast("请等待处理完成");return;}Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");startActivityForResult(i,type);}
-    @Override protected void onActivityResult(int req,int res,Intent data){super.onActivityResult(req,res,data);if(res!=RESULT_OK||data==null||data.getData()==null)return;Uri uri=data.getData();work("正在读取图片…",()->{Bitmap b=Editor.decode(ImageDecoder.createSource(getContentResolver(),uri));if(req==1){ed.open(b);runOnUiThread(this::newCanvas);}else{ed.composite(b,req==3);b.recycle();}});}
+    void pick(int type){if(busy.get()){toast("请等待处理完成");return;}Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(type==4?"*/*":"image/*");startActivityForResult(i,type);}
+    @Override protected void onActivityResult(int req,int res,Intent data){super.onActivityResult(req,res,data);if(res!=RESULT_OK||data==null||data.getData()==null)return;Uri uri=data.getData();if(req==4){work("校验离线模型…",()->{Cutout.install(this,uri);runOnUiThread(()->toast("离线模型已就绪"));});return;}work("正在读取图片…",()->{Bitmap b=Editor.decode(ImageDecoder.createSource(getContentResolver(),uri));if(req==1){ed.open(b);runOnUiThread(this::newCanvas);}else if(req==3)ed.addLayer(b,args());else{ed.composite(b,false);b.recycle();}});}
     void pages(){
         toolbar.removeAllViews();
         LinearLayout nav=line(false);toolbar.addView(nav,new LinearLayout.LayoutParams(-1,-2));
@@ -292,17 +292,98 @@ public final class Main extends Activity {
         LinearLayout c=scroll(controls);
         c.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{View parent=(View)v.getParent();tip.setVisibility(r-l>parent.getWidth()-dp(28)?View.VISIBLE:View.GONE);});
         switch(tab){
-            case "调色" -> {String[] titles={"亮度","对比","饱和","色温","色调","高光","阴影","曝光","锐化","模糊","柔化","暗角","颗粒"};for(int i=0;i<titles.length;i++){final int j=i;chip(c,titles[i],false,()->slider(titles[j],j<8?-100:0,100,j<8?0:35,false,Editor.ADJ[j]));}}
+            case "调色" -> {String[] titles={"亮度","对比","饱和","色温","色调","高光","阴影","曝光","锐化","模糊","柔化","暗角","颗粒","色相","色阶","中间调","鼓包与收缩","旋涡","透明前景投影"};for(int i=0;i<titles.length;i++){final int j=i;chip(c,titles[i],false,()->slider(titles[j],j<8||j>=13&&j<18?-100:0,100,j<8||j>=13&&j<18?0:35,false,Editor.ADJ[j]));}}
             case "滤镜" -> {String[] titles={"自动增强","黑白","高反差","胶片","暖阳","冷调","柔彩","复古"};for(int i=0;i<titles.length;i++){final int j=i;chip(c,titles[i],false,()->slider(titles[j]+" · 强度",0,100,100,true,Editor.FILTER[j]));}}
             case "变换" -> {chip(c,"裁剪",tool.equals("crop"),()->{tool="crop";stage.crop=new RectF(.12f,.12f,.88f,.88f);pages();refresh();});chip(c,"左转",false,()->op("rotate",args("degrees",-90)));chip(c,"右转",false,()->op("rotate",args("degrees",90)));chip(c,"水平翻转",false,()->op("flip",args()));chip(c,"垂直翻转",false,()->op("flip",args("vertical",true)));chip(c,"尺寸",false,this::resize);chip(c,"还原",false,()->op("reset",args()));if(tool.equals("crop")){LinearLayout row=scroll(controls);chip(row,"应用裁剪",false,()->{RectF q=stage.crop;if(q==null)return;op("crop",args("x",q.left,"y",q.top,"width",q.width(),"height",q.height()));tool="";stage.crop=null;stage.reset();pages();refresh();});for(String ratio:new String[]{"1:1","4:5","16:9"})chip(row,ratio,false,()->stage.aspect(ratio));}}
-            case "抠图" -> {chip(c,"一键抠图",false,()->op("cutout",args()));chip(c,"AI 背景虚化",false,()->op("subject_effect",args("effect","blur")));chip(c,"AI 主体彩色",false,()->op("subject_effect",args("effect","mono")));chip(c,"AI 聚光",false,()->op("subject_effect",args("effect","dim")));chip(c,"擦除边缘",tool.equals("brush")&&brush.equals("erase"),()->brush("erase"));chip(c,"恢复边缘",tool.equals("brush")&&brush.equals("restore"),()->brush("restore"));chip(c,"纯色背景",false,()->color("背景颜色",s->op("background",args("color",s))));chip(c,"图片背景",false,()->pick(2));}
-            case "画笔" -> {chip(c,"涂鸦",tool.equals("brush")&&brush.equals("draw"),()->brush("draw"));chip(c,"局部马赛克",tool.equals("brush")&&brush.equals("mosaic"),()->brush("mosaic"));chip(c,"局部擦除",tool.equals("brush")&&brush.equals("erase"),()->brush("erase"));chip(c,"笔色",false,()->color("画笔颜色",s->tint=s));}
-            case "添加" -> {chip(c,"添加文字",tool.equals("text"),this::text);chip(c,"叠加图片",false,()->pick(3));chip(c,"图片背景",false,()->pick(2));chip(c,"纯色背景",false,()->color("背景颜色",s->op("background",args("color",s))));}
+            case "抠图" -> {chip(c,"导入模型",false,()->show(dialog().setTitle("启用离线抠图").setMessage("请选择映简 1.6.0 APK 或其中的 u2netp.onnx。仅读取并核验模型，不安装旧版应用。只需导入一次。 ").setPositiveButton("选择文件",(d,k)->pick(4)).setNegativeButton("取消",null).create()));chip(c,"一键抠图",false,()->op("cutout",args()));chip(c,"证件照·换底",false,this::portrait);chip(c,"精细抠图",false,this::cutOptions);chip(c,"AI 背景虚化",false,()->op("subject_effect",args("effect","blur")));chip(c,"AI 主体彩色",false,()->op("subject_effect",args("effect","mono")));chip(c,"AI 聚光",false,()->op("subject_effect",args("effect","dim")));chip(c,"擦除边缘",tool.equals("brush")&&brush.equals("erase"),()->brush("erase"));chip(c,"恢复边缘",tool.equals("brush")&&brush.equals("restore"),()->brush("restore"));chip(c,"纯色背景",false,()->color("背景颜色",s->op("background",args("color",s))));chip(c,"图片背景",false,()->pick(2));}
+            case "画笔" -> {chip(c,"消除杂物",tool.equals("brush")&&brush.equals("heal"),()->brush("heal"));chip(c,"细线消除",tool.equals("brush")&&brush.equals("line"),()->brush("line"));chip(c,"涂鸦",tool.equals("brush")&&brush.equals("draw"),()->brush("draw"));chip(c,"局部马赛克",tool.equals("brush")&&brush.equals("mosaic"),()->brush("mosaic"));chip(c,"局部擦除",tool.equals("brush")&&brush.equals("erase"),()->brush("erase"));chip(c,"笔色",false,()->color("画笔颜色",s->tint=s));}
+            case "添加" -> {chip(c,"搜素材",false,this::searchAssets);chip(c,"调整图层",false,this::layerSettings);chip(c,"添加文字",tool.equals("text"),this::text);chip(c,"叠加图片",false,()->pick(3));chip(c,"图片背景",false,()->pick(2));chip(c,"纯色背景",false,()->color("背景颜色",s->op("background",args("color",s))));}
         }
-        if(tool.equals("brush")){LinearLayout row=scroll(controls);for(int i:new int[]{2,4,8,14})chip(row,"笔宽 "+i+"%",Math.abs(size-i/100d)<.001,()->{size=i/100d;pages();});}
+        if(tool.equals("brush")){LinearLayout row=scroll(controls);if(brush.equals("erase")||brush.equals("restore"))chip(row,"柔边 "+Math.round(softness*100)+"%",false,()->show(dialog().setTitle("边缘过渡").setItems(new String[]{"硬边","轻柔 25%","柔和 45%","柔和 75%","全柔 100%"},(d,k)->{softness=new double[]{0,.25,.45,.75,1}[k];pages();refresh();}).create()));
+            for(double i:new double[]{.2,.5,1,1.2,2,4,8,14,24})chip(row,"笔宽 "+(i==(int)i?String.valueOf((int)i):String.valueOf(i))+"%",Math.abs(size-i/100d)<.0001,()->{size=i/100d;pages();refresh();});}
     }
     boolean hasIdleCanvas(){if(stage.comparing){stage.comparing=false;refresh();}if(busy.get()){toast("正在处理图片，请稍候");return false;}return ed.current!=null;}
-    void brush(String mode){tool="brush";brush=mode;pages();refresh();}
+    void brush(String mode){
+        if(!mode.equals(brush))size=mode.equals("line")?.012:mode.equals("erase")||mode.equals("restore")?.02:.04;
+        tool="brush";brush=mode;pages();refresh();
+    }
+    SeekBar option(LinearLayout parent,String title,int min,int max,int value){
+        TextView text=label(title+" · "+value+(title.equals("旋转")?"°":"%"),14,TEXT);parent.addView(text);
+        SeekBar s=new SeekBar(this);s.setMin(min);s.setMax(max);s.setProgress(value);s.setContentDescription(title);
+        s.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            public void onProgressChanged(SeekBar b,int n,boolean user){text.setText(title+" · "+n+(title.equals("旋转")?"°":"%"));}
+            public void onStartTrackingTouch(SeekBar b){} public void onStopTrackingTouch(SeekBar b){}
+        });parent.addView(s,new LinearLayout.LayoutParams(-1,dp(TOUCH)));return s;
+    }
+    void searchAssets(){
+        int v=ed.version;
+        input("Wikimedia Commons","","仅将关键词发往 Commons，不上传画布。试试 sunset。",q->{
+            if(q.isEmpty()||q.length()>100)throw new IllegalArgumentException("请输入 1–100 字");
+            work("搜索素材…",()->{
+                JSONArray results=ed.commons.search(q,8);
+                runOnUiThread(()->{
+                    if(isDestroyed()||isFinishing())return;
+                    if(results.length()==0){toast("未找到照片，请换个关键词");return;}
+                    String[] items=new String[results.length()];
+                    for(int i=0;i<items.length;i++){
+                        JSONObject r=results.optJSONObject(i);items[i]=r.optString("title")+"\n"+r.optString("artist")+" · "+r.optString("license");
+                    }
+                    show(dialog().setTitle("选素材 · 请核对署名和许可").setItems(items,(d,k)->{
+                        JSONObject r=results.optJSONObject(k);
+                        show(dialog().setTitle("添加图片图层？").setMessage(items[k]+"\n"+r.optString("source"))
+                            .setNeutralButton("查看来源",(p,j)->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(r.optString("source"))));}catch(ActivityNotFoundException ex){toast("没有浏览器");}})
+                            .setNegativeButton("取消",null).setPositiveButton("添加",(p,j)->work("下载素材…",()->{
+                                if(ed.version!=v)throw new IllegalStateException("画布已改变，请重新选择");
+                                ed.addLayer(ed.commons.load(r.optString("asset_id")),args());
+                            })).create());
+                    }).setNegativeButton("取消",null).create());
+                });
+            });
+        });
+    }
+    void layerSettings(){
+        if(!hasIdleCanvas())return;int v=ed.version;PhotoLayer l=ed.current.layer();
+        if(l==null){toast("请先叠加图片或搜索素材");return;}
+        LinearLayout body=line(true);pad(body,20,10,20,10);
+        body.addView(label("调整最近添加的图片。继续叠图或修改画布会合并此层，撤销可恢复。",13,DIM));
+        SeekBar x=option(body,"水平中心",0,100,(int)Math.round(l.x()*100)),y=option(body,"垂直中心",0,100,(int)Math.round(l.y()*100)),scale=option(body,"适应画布比例",1,400,(int)Math.round(l.scale()*100)),rotation=option(body,"旋转",-360,360,(int)Math.round(l.rotation())),opacity=option(body,"不透明度",0,100,(int)Math.round(l.opacity()*100));
+        body.addView(label("混合模式",14,TEXT));Spinner blend=new Spinner(this);
+        blend.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,PhotoLayer.LABELS));blend.setSelection(java.util.Arrays.asList(PhotoLayer.MODES).indexOf(l.blend()));body.addView(blend,new LinearLayout.LayoutParams(-1,dp(TOUCH)));
+        show(dialog().setTitle("调整顶层").setView(verticalScroll(body)).setNegativeButton("取消",null).setPositiveButton("应用",(d,k)->{
+            JSONObject a=args("x",x.getProgress()/100d,"y",y.getProgress()/100d,"scale",scale.getProgress()/100d,"rotation",rotation.getProgress(),"opacity",opacity.getProgress()/100d,"blend",PhotoLayer.MODES[blend.getSelectedItemPosition()]);
+            work("调整顶层…",()->{if(ed.version!=v)throw new IllegalStateException("画布已改变，请重试");ed.apply("layer_transform",a);});
+        }).create());
+    }
+    void cutOptions(){
+        int version=ed.version;LinearLayout body=line(true);pad(body,20,10,20,10);
+        SeekBar t=option(body,"识别阈值",5,95,50),f=option(body,"边缘羽化",0,100,25);
+        body.addView(label("提高阈值可去除残留背景，降低可保留更多主体。重新抠图前请先撤销上次结果。",13,DIM));
+        show(dialog().setTitle("精细抠图").setView(verticalScroll(body)).setNegativeButton("取消",null).setPositiveButton("抠图",(d,k)->{
+            if(ed.version!=version||!hasIdleCanvas()){toast("画布状态已变更，请重试");return;}
+            tool="";pages();op("cutout",args("threshold",t.getProgress()/100d,"feather",f.getProgress()/100d));
+        }).create());
+    }
+    void portrait(){
+        int version=ed.version;
+        LinearLayout body=line(true);pad(body,18,6,18,6);
+        body.addView(label("透明前景直接合成，普通照片自动离线抠图。证件照等比居中靠底，不校验人脸规格。换色前请先撤销。",13,DIM));
+        CheckBox force=new CheckBox(this);force.setText("忽略已有透明区域，重新抠图");force.setTextColor(TEXT);body.addView(force);
+        AlertDialog d=dialog().setTitle("证件照 · 点底色生成").setView(verticalScroll(body)).setNegativeButton("取消",null).create();
+        String[] sizes={"one_inch","two_inch","original"},names={"一寸  295 × 413","二寸  413 × 579","原尺寸换底"};
+        for(int i=0;i<sizes.length;i++){
+            gap(body,10);body.addView(heading(names[i],14));gap(body,5);String spec=sizes[i];LinearLayout row=line(false);body.addView(row);
+            for(int j=0;j<3;j++){
+                String color=new String[]{"white","blue","red"}[j];
+                TextView btn=action(new String[]{"白","蓝","红"}[j],false,()->{
+                    d.dismiss();if(ed.version!=version||!hasIdleCanvas()){toast("画布状态已变更，请重试");return;}
+                    tool="";pages();op("id_photo",args("size",spec,"color",color,"source",force.isChecked()?"segment":"auto"));
+                });
+                GradientDrawable swatch=Ui.shape(this,new int[]{Color.WHITE,0xff438edb,0xffd62832}[j],10,INPUT_EDGE);swatch.setSize(dp(17),dp(17));
+                btn.setCompoundDrawablesRelativeWithIntrinsicBounds(swatch,null,null,null);btn.setCompoundDrawablePadding(dp(5));append(row,btn,j==0?0:6,1);
+            }
+        }
+        show(d);
+    }
     interface Choose<T>{void get(T v);}
     AlertDialog.Builder dialog(){return new AlertDialog.Builder(this,R.style.LumaDialog);}
     AlertDialog show(AlertDialog d){d.show();for(int which:new int[]{-1,-2,-3}){Button b=d.getButton(which);if(b!=null)b.setMinHeight(dp(TOUCH));}return d;}
@@ -459,14 +540,29 @@ public final class Main extends Activity {
             c.restore();
         }
         void aspect(String ratio){Bitmap b=ed.image();String[] parts=ratio.split(":");float k=Float.parseFloat(parts[0])/Float.parseFloat(parts[1])*b.getHeight()/b.getWidth();float w=Math.min(.98f,.98f*k),h=w/k;crop=new RectF((1-w)/2,(1-h)/2,(1+w)/2,(1+h)/2);invalidate();}
-        JSONObject strokeArgs(JSONArray points){return args("mode",brush,"points",points,"size",size,"color",tint);}
+        void addPoint(float u,float v){
+            if(brush.equals("line")){
+                pending=new JSONArray().put(new JSONArray(java.util.Arrays.asList(sx,sy)));
+                trail.rewind();trail.moveTo(imageRect.left+sx*imageRect.width(),imageRect.top+sy*imageRect.height());
+            }
+            if(pending.length()>=2048)return;
+            pending.put(new JSONArray(java.util.Arrays.asList(u,v)));
+            trail.lineTo(imageRect.left+u*imageRect.width(),imageRect.top+v*imageRect.height());
+        }
+        void commitPen(float u,float v){
+            if(u!=sx||v!=sy||pending.length()>1||brush.equals("line"))addPoint(u,v);
+            int expected=brushVersion;
+            String operation=switch(brush){case "line","heal" -> "retouch";case "erase","restore" -> "refine_mask";default -> "stroke";};
+            JSONObject parameters=args("mode",brush.equals("heal")?"brush":brush,"points",pending,"size",size,operation.equals("refine_mask")?"softness":"color",operation.equals("refine_mask")?softness:tint);
+            work(PreviewController.label(operation)+"…",()->{if(expected!=ed.version)throw new IllegalStateException("画布已更新，请重画");ed.apply(operation,parameters);});
+        }
         @Override public boolean onTouchEvent(android.view.MotionEvent e){
             if(ed.current==null||busy.get()||comparing)return false;int a=e.getActionMasked();float x=e.getX(),y=e.getY();
             pinch.onTouchEvent(e);if(e.getPointerCount()>1){pinching=true;pending=null;trail=null;invalidate();return true;}if(pinching){if(a==1||a==3)pinching=false;return true;}
             if(imageRect.isEmpty())return false;float u=Math.max(0,Math.min(1,(x-imageRect.left)/imageRect.width())),v=Math.max(0,Math.min(1,(y-imageRect.top)/imageRect.height()));
             if(a==0){if(!imageRect.contains(x,y))return false;sx=u;sy=v;ox=x;oy=y;brushVersion=ed.version;if(tool.equals("brush")){pending=new JSONArray().put(new JSONArray(java.util.Arrays.asList(u,v)));trail=new Path();trail.moveTo(x,y);trail.lineTo(x+.01f,y);}}
-            else if(a==2){if(brushVersion!=ed.version){pending=null;trail=null;return true;}if(tool.equals("brush")&&pending!=null&&pending.length()<2048){pending.put(new JSONArray(java.util.Arrays.asList(u,v)));trail.lineTo(x,y);}else if(tool.equals("crop")&&Math.abs(u-sx)>.02&&Math.abs(v-sy)>.02){crop=new RectF(Math.min(u,sx),Math.min(v,sy),Math.max(u,sx),Math.max(v,sy));}else if(tool.isEmpty()&&z>1){dx+=x-ox;dy+=y-oy;dx=Math.max(-imageRect.width()/2,Math.min(imageRect.width()/2,dx));dy=Math.max(-imageRect.height()/2,Math.min(imageRect.height()/2,dy));}ox=x;oy=y;}
-            else if(a==1){if(brushVersion==ed.version&&tool.equals("brush")&&pending!=null)op("stroke",strokeArgs(pending));else if(brushVersion==ed.version&&tool.equals("text")&&caption!=null){String s=caption;caption=null;tool="";pages();op("text",args("text",s,"x",u,"y",v));}pending=null;trail=null;performClick();}else if(a==3){pending=null;trail=null;}
+            else if(a==2){if(brushVersion!=ed.version){pending=null;trail=null;return true;}if(tool.equals("brush")&&pending!=null&&pending.length()<2048){addPoint(u,v);}else if(tool.equals("crop")&&Math.abs(u-sx)>.02&&Math.abs(v-sy)>.02){crop=new RectF(Math.min(u,sx),Math.min(v,sy),Math.max(u,sx),Math.max(v,sy));}else if(tool.isEmpty()&&z>1){dx+=x-ox;dy+=y-oy;dx=Math.max(-imageRect.width()/2,Math.min(imageRect.width()/2,dx));dy=Math.max(-imageRect.height()/2,Math.min(imageRect.height()/2,dy));}ox=x;oy=y;}
+            else if(a==1){if(brushVersion==ed.version&&tool.equals("brush")&&pending!=null)commitPen(u,v);else if(brushVersion==ed.version&&tool.equals("text")&&caption!=null){String s=caption;caption=null;tool="";pages();op("text",args("text",s,"x",u,"y",v));}pending=null;trail=null;performClick();}else if(a==3){pending=null;trail=null;}
             invalidate();return true;
         }
         @Override public boolean performClick(){super.performClick();return true;}

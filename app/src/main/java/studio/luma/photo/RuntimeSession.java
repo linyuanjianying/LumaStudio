@@ -58,10 +58,10 @@ final class RuntimeSession {
     }
     void stage(String next){phase=next;publish();}
     synchronized void done(){operation="";phase="idle";busy.set(false);publish();}
-    JSONObject status(){Editor.Frame f=ed.current;return args("loaded",f!=null,"busy",busy.get(),"operation",operation,"phase",phase,"width",f==null?0:f.image().getWidth(),"height",f==null?0:f.image().getHeight(),"version",ed.version,"has_edits",ed.hasEdits(),"undo",ed.backward,"redo",ed.forward);}
+    JSONObject status(){Editor.Frame f=ed.current;return args("layer",f!=null&&f.layer()!=null?f.layer().info():JSONObject.NULL,"loaded",f!=null,"busy",busy.get(),"operation",operation,"phase",phase,"width",f==null?0:f.image().getWidth(),"height",f==null?0:f.image().getHeight(),"version",ed.version,"has_edits",ed.hasEdits(),"undo",ed.backward,"redo",ed.forward);}
     private JSONObject remote(McpServer owner,AttachmentStore files,String name,JSONObject a) throws Exception {
         boolean upload=name.equals("upload_image");
-        boolean visible=!upload&&!name.equals("preview")&&!name.equals("get_result");
+        boolean visible=!name.equals("search_assets")&&!upload&&!name.equals("preview")&&!name.equals("get_result");
         synchronized(this){
             requireSession(owner);
             if(name.equals("status"))return Bridge.text(status());
@@ -82,7 +82,17 @@ final class RuntimeSession {
                     var image=ed.image();
                     return Bridge.finish(image,args("preview_available",true,"width",image.getWidth(),"height",image.getHeight(),"version",ed.version));
                 }
-                if(name.equals("import_image")||name.equals("add_image")||name.equals("replace_background")) {
+                if(name.equals("search_assets"))return Bridge.text(args("results",ed.commons.search(a.getString("query"),Editor.integer(a,"limit",6,1,10))));
+                if(name.equals("import_asset")){
+                    String target=a.optString("target","layer");
+                    if(target.equals("canvas")){
+                        if(ed.current!=null&&!a.optBoolean("replace"))throw new IllegalStateException("请确认允许清除当前画布和历史后传 replace=true");
+                    }else ed.image();
+                    var src=ed.commons.load(a.getString("asset_id"));requireSession(owner);
+                    switch(target){case "canvas"->ed.open(src);case "layer"->ed.addLayer(src,a);case "background"->ed.composite(src,false);default->throw new IllegalArgumentException("未知素材用途");}
+                    preview.result(owner,false,false);return edited();
+                }
+                if(name.equals("layer_add")||name.equals("import_image")||name.equals("add_image")||name.equals("replace_background")) {
                     boolean importing=name.equals("import_image");
                     if(importing&&ed.hasEdits()&&!a.optBoolean("replace",false))
                         throw new IllegalStateException("当前画布有编辑记录；先询问用户是否放弃当前编辑和撤销历史，再传 replace=true，或先保存原画布");
@@ -93,7 +103,8 @@ final class RuntimeSession {
                     try {
                         requireSession(owner);
                         if(importing){ed.open(image);retained=true;}
-                        else ed.composite(image,name.equals("add_image"));
+                        else if(name.equals("replace_background"))ed.composite(image,false);
+                        else {ed.addLayer(image,a);retained=true;}
                     } finally {if(!retained)image.recycle();}
                     files.remove(id);
                     preview.result(owner,false,false);

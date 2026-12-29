@@ -139,8 +139,9 @@ final class PreviewController {
         });
     }
     static String label(String name){return switch(name){
-        case "import_image" -> "正在导入图片";case "add_image" -> "正在叠加图片";case "replace_background" -> "正在更换背景";
+        case "layer_add","import_asset" -> "正在添加素材";case "layer_transform","layer_opacity","layer_blend" -> "正在调整图层";case "import_image" -> "正在导入图片";case "add_image" -> "正在叠加图片";case "replace_background" -> "正在更换背景";
         case "draw_layers" -> "正在绘制图形";case "new_canvas" -> "正在创建画布";case "repair","replace_text","local_adjust" -> "正在局部修图";
+        case "retouch" -> "正在采样修补";case "refine_mask" -> "正在精修边缘";case "id_photo" -> "正在合成证件照";
         case "cutout","subject_effect" -> "正在识别主体";case "background" -> "正在换背景";
         case "rotate","flip","resize","crop" -> "正在调整画幅";
         case "text" -> "正在添加文字";case "stroke","mosaic" -> "正在局部修饰";

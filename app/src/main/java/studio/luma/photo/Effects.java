@@ -9,7 +9,7 @@ public final class Effects {
     private Effects() {}
 
     public static Bitmap adjust(Bitmap src, String key, float value) {
-        requireBitmap(src); requireAdjustKey(key); range(value, ("sharpen blur smooth vignette grain".contains(key)?0f:-100f), 100f, "调节值"); checkPixels(src);
+        requireBitmap(src); if (ExtraEffects.supports(key)) {checkPixels(src); range(value,"drop_shadow".equals(key)?0f:-100f,100f,"调节值"); return ExtraEffects.render(src,key,value/100f);} requireAdjustKey(key); range(value, ("sharpen blur smooth vignette grain".contains(key)?0f:-100f), 100f, "调节值"); checkPixels(src);
         final int w = src.getWidth(), h = src.getHeight();
         final int[] in = pixels(src, w, h), out = new int[in.length];
         if (isSimple(key)) {
