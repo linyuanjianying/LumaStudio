@@ -1,0 +1,474 @@
+package studio.luma.photo;
+
+import android.app.*;
+import android.os.*;
+import android.content.*;
+import android.content.res.ColorStateList;
+import android.graphics.*;
+import android.graphics.drawable.*;
+import android.net.Uri;
+import android.view.*;
+import android.widget.*;
+import java.util.concurrent.*;
+import org.json.*;
+import static studio.luma.photo.Editor.args;
+import static studio.luma.photo.Ui.*;
+
+public final class Main extends Activity {
+    ExecutorService worker;
+    java.util.concurrent.atomic.AtomicBoolean busy;
+    RuntimeSession session;
+    boolean showMcpWhenStarted;
+    AlertDialog mcpPanel;
+    FloatingPreview demo;
+    boolean askingOverlay;
+    @Override protected void onResume(){
+        super.onResume();
+        if(askingOverlay){
+            askingOverlay=false;
+            boolean granted=android.provider.Settings.canDrawOverlays(this);
+            session.preview.configure(granted,session.preview.pinned());
+            if(!granted)toast("未授权悬浮窗，仍可使用通知查看进度");
+        }
+        if(mcpPanel!=null&&mcpPanel.isShowing())refreshPanel();
+    }
+    void refreshPanel(){
+        if(mcpPanel!=null)mcpPanel.dismiss();
+        mcpPanel=null;if(session.server!=null)mcp();
+    }
+    void togglePreview(){
+        PreviewController p=session.preview;
+        if(!p.enabled()&&!android.provider.Settings.canDrawOverlays(this)){
+            askingOverlay=true;
+            try{startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.fromParts("package",getPackageName(),null)));}
+            catch(RuntimeException e){askingOverlay=false;toast("请在系统设置中允许映简显示悬浮窗");}
+            return;
+        }
+        p.configure(!p.enabled(),p.pinned());refreshPanel();
+    }
+    void demoPreview(){
+        if(ed.current==null||session.busy.get()){toast("请先载入图片并等待处理完成");return;}
+        if(mcpPanel!=null)mcpPanel.dismiss();
+        if(demo!=null)demo.hide();
+        FloatingPreview panel=demo=new FloatingPreview(this);
+        Bitmap image=ed.image();
+        if(!panel.show(image,ed.original,false,()->session.preview.save(panel,image)))toast("无法打开预览");
+    }
+    final RuntimeSession.Observer monitor=new RuntimeSession.Observer(){
+        public void changed(){sync();}
+        public void error(String m){showMcpWhenStarted=false;toast(m);}
+    };
+    Editor ed;
+    Stage stage;
+    LinearLayout root, toolbar, controls, history, editorMeta, brand;
+    FrameLayout work;
+    ScrollView empty;
+    TextView status, meta, mcpButton, save, back, next, compare, fit, importButton, gallery, example;
+    String tab="调色", tool="", brush="draw", tint="#FF927B";
+    double size=.04;
+    int brushVersion;
+    Bitmap canvasSource;
+    private static final String[] TABS={"调色","滤镜","变换","抠图","画笔","添加"};
+    private static final String[] TAB_ICONS={"adjust","filter","crop","cutout","brush","add"};
+
+    @Override public void onCreate(Bundle state){
+        super.onCreate(state);session=RuntimeSession.get(this);ed=session.ed;worker=session.worker;busy=session.busy;
+        getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
+        if(Build.VERSION.SDK_INT>=30)getWindow().setDecorFitsSystemWindows(false);
+        else getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE|View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN|View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        layout();
+        if(state==null)receiveImage(getIntent());
+    }
+    @Override protected void onNewIntent(Intent intent){
+        super.onNewIntent(intent);setIntent(intent);receiveImage(intent);
+    }
+    private void receiveImage(Intent intent){
+        if(intent==null||!Intent.ACTION_SEND.equals(intent.getAction()))return;
+        // Accept only the specific content URI explicitly granted by the Android share sender.
+        Uri candidate;
+        try {
+            if(intent.getType()==null||!intent.getType().startsWith("image/"))return;
+            if(Build.VERSION.SDK_INT>=33)candidate=intent.getParcelableExtra(Intent.EXTRA_STREAM,Uri.class);
+            else candidate=intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            if(candidate==null&&intent.getClipData()!=null&&intent.getClipData().getItemCount()==1)
+                candidate=intent.getClipData().getItemAt(0).getUri();
+        }catch(RuntimeException e){toast("无法读取分享图片，请从相册重新分享");return;}
+        final Uri uri=candidate;
+        if(uri==null||!"content".equals(uri.getScheme())||uri.getAuthority()==null
+                ||(intent.getFlags()&Intent.FLAG_GRANT_READ_URI_PERMISSION)==0
+                ||checkUriPermission(uri,android.os.Process.myPid(),android.os.Process.myUid(),Intent.FLAG_GRANT_READ_URI_PERMISSION)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
+            toast("未获得图片读取权限，请从相册重新分享");return;
+        }
+        if(session.busy.get()){toast("正在处理图片，请稍后重新分享");return;}
+        if(mcpPanel!=null){mcpPanel.dismiss();mcpPanel=null;}
+        int expected=ed.version;
+        Runnable load=()->work("正在导入分享的图片…",()->{
+            if(ed.version!=expected)throw new IllegalStateException("画布已变化，请重新分享图片");
+            Bitmap b;
+            try { b=Editor.decode(ImageDecoder.createSource(getContentResolver(),uri)); }
+            catch(Exception e){throw new IllegalStateException("无法读取分享图片，请从相册重新分享");}
+            ed.open(b);runOnUiThread(this::newCanvas);
+        });
+        if(ed.hasEdits())show(dialog().setTitle("替换当前画布？").setMessage("导入分享的图片后，当前画布及其撤销记录将被清除。原图和已导出的文件不受影响。")
+                .setNegativeButton("取消",null).setPositiveButton("替换画布",(d,w)->load.run()).create());
+        else load.run();
+    }
+    @Override protected void onStart(){super.onStart();session.observers.add(monitor);session.preview.editorVisible(true);sync();}
+    @Override protected void onStop(){session.observers.remove(monitor);if(demo!=null)demo.hide();session.preview.editorVisible(false);super.onStop();}
+    void sync(){
+        // A new original may arrive from the shared session while this Activity is already visible.
+        if(ed.current!=null&&ed.original!=null&&canvasSource!=ed.original)newCanvas();
+        else refresh();
+        if(demo!=null&&(session.busy.get()||session.server==null))demo.hide();
+        if(session.server==null&&mcpPanel!=null){mcpPanel.dismiss();mcpPanel=null;}
+        if(session.server!=null&&showMcpWhenStarted&&hasWindowFocus()){showMcpWhenStarted=false;mcp();}
+    }
+    @Override public void onWindowFocusChanged(boolean focus){super.onWindowFocusChanged(focus);if(focus&&session!=null&&mcpButton!=null)sync();}
+    int dp(float n){return Ui.dp(this,n);}
+    LinearLayout line(boolean v){LinearLayout l=new LinearLayout(this);l.setOrientation(v?1:0);l.setGravity(v?Gravity.TOP:Gravity.CENTER_VERTICAL);return l;}
+    TextView label(String t,int sp,int color){
+        TextView v=new TextView(this);v.setText(t);v.setTextSize(sp);v.setTextColor(color);v.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);return v;
+    }
+    TextView heading(String t,int sp){TextView v=label(t,sp,TEXT);v.setTypeface(Typeface.create("sans-serif-medium",0));v.setAccessibilityHeading(true);return v;}
+    TextView eyebrow(String t){TextView v=label(t,12,DIM);v.setTypeface(Typeface.create("sans-serif-medium",0));v.setLetterSpacing(.13f);return v;}
+    void pad(View v,int start,int top,int end,int bottom){v.setPaddingRelative(dp(start),dp(top),dp(end),dp(bottom));}
+    void gap(LinearLayout l,int vertical){l.addView(new View(this),new LinearLayout.LayoutParams(1,dp(vertical)));}
+    void rule(LinearLayout l){View v=new View(this);v.setBackgroundColor(LINE);l.addView(v,new LinearLayout.LayoutParams(-1,dp(1)));}
+    void setSelectedStyle(TextView b,boolean selected){b.setSelected(selected);b.setTextColor(selected?MINT:TEXT);b.setBackground(Ui.button(this,selected?SELECTED:TILE,selected?MINT:0,false));}
+    TextView action(String text,boolean accent,Runnable r){return action(text,null,null,accent,r);}
+    TextView action(String text,String glyph,String description,boolean accent,Runnable r){
+        Button b=new Button(this);b.setAllCaps(false);b.setText(text);b.setTextSize(14);b.setTextColor(accent?BG:TEXT);b.setGravity(Gravity.CENTER);
+        b.setTypeface(Typeface.create("sans-serif-medium",0));b.setMinHeight(dp(TOUCH));b.setMinimumHeight(dp(TOUCH));b.setMinWidth(dp(TOUCH));b.setMinimumWidth(dp(TOUCH));
+        pad(b,text.isEmpty()?14:glyph==null?12:8,5,text.isEmpty()?14:glyph==null?12:8,5);b.setStateListAnimator(null);b.setBackgroundTintList(null);
+        b.setBackground(Ui.button(this,accent?MINT:TILE,0,accent));
+        if(glyph!=null){
+            Drawable icon=Ui.glyph(this,glyph,accent?BG:TEXT,20);
+            if(text.isEmpty())b.setCompoundDrawablesRelativeWithIntrinsicBounds(icon,null,null,null);
+            else{b.setCompoundDrawablesRelativeWithIntrinsicBounds(icon,null,null,null);b.setCompoundDrawablePadding(dp(6));}
+        }
+        if(description!=null){b.setContentDescription(description);b.setTooltipText(description);}
+        b.setOnClickListener(v->r.run());return b;
+    }
+    void append(LinearLayout l,View b,int gap,int weight){
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(weight==0?-2:0,-2,weight);p.setMarginStart(dp(gap));l.addView(b,p);
+    }
+    void chip(LinearLayout l,String s,boolean a,Runnable r){TextView t=action(s,false,()->{if(hasIdleCanvas())r.run();});if(a)setSelectedStyle(t,true);append(l,t,l.getChildCount()==0?0:6,0);}
+    LinearLayout scroll(LinearLayout parent){
+        HorizontalScrollView sv=new HorizontalScrollView(this);sv.setHorizontalScrollBarEnabled(true);sv.setScrollbarFadingEnabled(false);sv.setClipToPadding(false);
+        pad(sv,14,0,14,4);LinearLayout l=line(false);sv.addView(l,new FrameLayout.LayoutParams(-2,-2));parent.addView(sv,new LinearLayout.LayoutParams(-1,-2));return l;
+    }
+    ScrollView dock;
+    final class Workspace extends LinearLayout {
+        Workspace(){super(Main.this);}
+        @Override protected void onMeasure(int ws,int hs){
+            int w=MeasureSpec.getSize(ws),h=MeasureSpec.getSize(hs);
+            boolean wide=w>=dp(590)&&w>h;
+            int orientation=wide?HORIZONTAL:VERTICAL;
+            if(getOrientation()!=orientation)setOrientation(orientation);
+            LinearLayout.LayoutParams a=(LinearLayout.LayoutParams)work.getLayoutParams(),b=(LinearLayout.LayoutParams)dock.getLayoutParams();
+            a.width=wide?0:-1;a.height=wide?-1:0;
+            b.width=wide?Math.min(dp(410),Math.max(dp(316),w/2)):-1;b.height=wide?-1:-2;
+            super.onMeasure(ws,hs);
+            if(!wide&&dock.getVisibility()==VISIBLE&&dock.getMeasuredHeight()>h*0.67f){b.height=Math.max(1,(int)(h*.67f));super.onMeasure(ws,hs);}
+        }
+    }
+    void layout(){
+        root=line(true);root.setBackgroundColor(BG);
+        root.setOnApplyWindowInsetsListener((v,in)->{var p=Build.VERSION.SDK_INT>=30?in.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()):in.getSystemWindowInsets();v.setPadding(p.left,p.top,p.right,p.bottom);return in;});
+        setContentView(root);root.requestApplyInsets();
+        LinearLayout top=line(false);pad(top,14,6,14,6);
+        ImageView icon=new ImageView(this);icon.setImageResource(R.drawable.ic_launcher);icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);top.addView(icon,new LinearLayout.LayoutParams(dp(36),dp(36)));
+        brand=line(true);pad(brand,9,0,2,0);brand.addView(heading("映简",19));brand.addView(eyebrow("LUMA STUDIO"));top.addView(brand,new LinearLayout.LayoutParams(0,-2,1));
+        importButton=action("","import","导入图片",false,()->pick(1));append(top,importButton,4,0);
+        mcpButton=action("MCP",false,this::mcp);append(top,mcpButton,6,0);
+        save=action("导出",true,this::export);append(top,save,6,0);root.addView(top,new LinearLayout.LayoutParams(-1,-2));
+        Workspace workspace=new Workspace();root.addView(workspace,new LinearLayout.LayoutParams(-1,0,1));
+        work=new FrameLayout(this);work.setBackgroundColor(CANVAS);workspace.addView(work,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout tools=line(true);dock=verticalScroll(tools);workspace.addView(dock,new LinearLayout.LayoutParams(-1,-2));
+        stage=new Stage();work.addView(stage,new FrameLayout.LayoutParams(-1,-1));
+        landing();
+        editorMeta=line(true);pad(editorMeta,14,7,14,6);editorMeta.setBackgroundColor(INFRA);
+        history=line(false);meta=eyebrow("");meta.setLetterSpacing(.06f);meta.setFontFeatureSettings("tnum");
+        history.addView(meta,new LinearLayout.LayoutParams(0,-2,1));
+        fit=action("","fit","适应画布",false,()->{stage.fit();refresh();});append(history,fit,4,0);
+        back=action("","undo","撤销",false,()->op("undo",args()));append(history,back,4,0);
+        next=action("","redo","重做",false,()->op("redo",args()));append(history,next,4,0);
+        compare=action("","compare","对比原图",false,()->{stage.comparing=!stage.comparing;refresh();});append(history,compare,4,0);
+        // Tapping toggles for accessibility; a deliberate press still gives momentary comparison.
+        compare.setOnTouchListener(new View.OnTouchListener(){
+            long started; boolean before;
+            @Override public boolean onTouch(View v,MotionEvent e){
+                switch(e.getActionMasked()){
+                    case MotionEvent.ACTION_DOWN -> {started=e.getEventTime();before=stage.comparing;stage.comparing=true;refresh();v.setPressed(true);return true;}
+                    case MotionEvent.ACTION_UP -> {v.setPressed(false);stage.comparing=before;if(e.getEventTime()-started<350)v.performClick();else refresh();return true;}
+                    case MotionEvent.ACTION_CANCEL -> {v.setPressed(false);stage.comparing=before;refresh();return true;}
+                }return true;
+            }
+        });
+        editorMeta.addView(history,new LinearLayout.LayoutParams(-1,-2));
+        status=label("",13,DIM);pad(status,0,4,0,0);status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        editorMeta.addView(status,new LinearLayout.LayoutParams(-1,-2));tools.addView(editorMeta,new LinearLayout.LayoutParams(-1,-2));
+        controls=line(true);controls.setBackgroundColor(PANEL);tools.addView(controls,new LinearLayout.LayoutParams(-1,-2));rule(controls);
+        toolbar=line(true);toolbar.setBackgroundColor(BG);pad(toolbar,10,4,10,5);tools.addView(toolbar,new LinearLayout.LayoutParams(-1,-2));
+        pages();refresh();
+    }
+    void landing(){
+        empty=new ScrollView(this);empty.setFillViewport(true);empty.setClipToPadding(false);empty.setBackgroundColor(BG);
+        work.addView(empty,new FrameLayout.LayoutParams(-1,-1));
+        FrameLayout center=new FrameLayout(this);empty.addView(center,new ScrollView.LayoutParams(-1,-2));
+        LinearLayout content=line(true);pad(content,0,20,0,24);
+        FrameLayout.LayoutParams centered=new FrameLayout.LayoutParams(-1,-2,Gravity.CENTER);centered.setMarginStart(dp(20));centered.setMarginEnd(dp(20));center.addView(content,centered);
+        center.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{int width=Math.min(dp(530),Math.max(1,r-l-dp(40)));if(centered.width!=width){centered.width=width;content.setLayoutParams(centered);}});
+        content.addView(eyebrow("照片工作室  /  PHOTO STUDIO"));gap(content,8);
+        TextView headline=heading("从一张照片开始",32);headline.setLetterSpacing(-.025f);content.addView(headline);gap(content,8);
+        TextView desc=label("调色、裁剪、离线抠图。改动只作用于画布，不覆盖原图。",15,DIM);desc.setLineSpacing(0,1.25f);content.addView(desc);gap(content,18);
+        gallery=action("选择图片",true,()->pick(1));gallery.setTextSize(16);gallery.setMinHeight(dp(54));content.addView(gallery,new LinearLayout.LayoutParams(-1,-2));gap(content,18);
+        FrameLayout card=new FrameLayout(this);card.setBackground(Ui.shape(this,TILE,20,0));card.setClipToOutline(true);
+        ImageView photo=new ImageView(this);photo.setScaleType(ImageView.ScaleType.CENTER_CROP);photo.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        try(var input=getAssets().open("sample.jpg")){BitmapFactory.Options o=new BitmapFactory.Options();o.inSampleSize=2;photo.setImageBitmap(BitmapFactory.decodeStream(input,null,o));}catch(java.io.IOException ignored){}
+        card.addView(photo,new FrameLayout.LayoutParams(-1,-1));
+        View scrim=new View(this);scrim.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0x000a0d0e,0x110a0d0e,0xb30a0d0e}));card.addView(scrim,new FrameLayout.LayoutParams(-1,-1));
+        LinearLayout stamp=line(true);pad(stamp,14,0,8,12);
+        TextView caption=label("STILL LIFE  /  01",12,TEXT);caption.setLetterSpacing(.1f);stamp.addView(caption);stamp.addView(label("柑橘静物",21,TEXT));
+        FrameLayout.LayoutParams photoLabel=new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM|Gravity.START);photoLabel.setMarginEnd(dp(120));card.addView(stamp,photoLabel);
+        example=action("试用示例",false,this::sample);FrameLayout.LayoutParams ep=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.END);ep.setMarginEnd(dp(12));ep.bottomMargin=dp(10);card.addView(example,ep);
+        int height=getResources().getConfiguration().screenHeightDp;content.addView(card,new LinearLayout.LayoutParams(-1,dp(height<520?140:height<720?180:226)));
+        gap(content,10);content.addView(label("也可以在相册里选择「分享 → 映简」。",13,DIM));
+    }
+    void refresh(){
+        Editor.Frame f=ed.current;boolean has=f!=null, running=busy.get();
+        empty.setVisibility(has?View.GONE:View.VISIBLE);stage.setVisibility(has?View.VISIBLE:View.GONE);
+        brand.getChildAt(1).setVisibility(has?View.GONE:View.VISIBLE);
+        brand.getChildAt(0).setVisibility(has&&getResources().getConfiguration().screenWidthDp<375?View.GONE:View.VISIBLE);
+        dock.setVisibility(has?View.VISIBLE:View.GONE);
+        editorMeta.setVisibility(has?View.VISIBLE:View.GONE);controls.setVisibility(has?View.VISIBLE:View.GONE);toolbar.setVisibility(has?View.VISIBLE:View.GONE);
+        importButton.setVisibility(has?View.VISIBLE:View.GONE);save.setVisibility(has?View.VISIBLE:View.GONE);
+        enabled(back,!running&&!stage.comparing&&ed.backward>0);enabled(next,!running&&!stage.comparing&&ed.forward>0);
+        enabled(save,!running);enabled(importButton,!running);enabled(gallery,!running);enabled(example,!running);
+        enabled(compare,has&&!running);enabled(fit,has&&!stage.comparing);
+        if(compare.isSelected()!=stage.comparing){
+            setSelectedStyle(compare,stage.comparing);state(compare,stage.comparing?"正在查看原图":"正在查看编辑图");
+            compare.setCompoundDrawablesRelativeWithIntrinsicBounds(Ui.glyph(this,"compare",stage.comparing?MINT:TEXT,20),null,null,null);
+        }
+        boolean online=session.server!=null;
+        mcpButton.setText(online?"MCP · 开":session.starting?"MCP…":"MCP");mcpButton.setContentDescription("MCP 协作设置");state(mcpButton,online?"运行中":session.starting?"启动中":"已关闭");
+        if(mcpButton.isSelected()!=online)setSelectedStyle(mcpButton,online);
+        if(has){
+            Bitmap b=stage.comparing&&ed.original!=null?ed.original:f.image();
+            meta.setText(String.format(java.util.Locale.ROOT,"%d × %d",b.getWidth(),b.getHeight()));
+            String hint=running?switch(session.phase){case "segmenting" -> "正在离线识别主体…";case "saving" -> "正在保存…";
+                case "previewing" -> "正在生成预览…";case "editing" -> PreviewController.label(session.operation)+"…";default -> session.phase;}
+                :stage.comparing?"原图 · 再点对比键可返回编辑图":switch(tool){case "crop" -> "拖出裁剪框，或选择一个比例";case "text" -> "点按画布，放置文字";case "brush" -> "在需要修饰的位置涂画";default -> "双指缩放 · 放大后拖动查看";};
+            if(!android.text.TextUtils.equals(status.getText(),hint))status.setText(hint);
+            status.setTextColor(running||stage.comparing?MINT:DIM);
+        }
+        if(stage.comparing){controls.setAlpha(.48f);toolbar.setAlpha(.48f);}else{controls.setAlpha(1);toolbar.setAlpha(1);}
+        stage.invalidate();
+    }
+    void state(TextView b,String state){if(Build.VERSION.SDK_INT>=30)b.setStateDescription(state);}
+    void enabled(View v,boolean enabled){v.setEnabled(enabled);v.setAlpha(enabled?1:.45f);}
+    interface Job { void run() throws Exception; }
+    void work(String desc,Job job){if(!session.begin("local",desc)){toast("正在处理图片，请稍候");return;}status.setText(desc);refresh();worker.execute(()->{try{job.run();}catch(Exception|OutOfMemoryError e){runOnUiThread(()->toast(e.getMessage()==null?"操作失败或图片太大":e.getMessage()));}finally{session.main.post(session.preview::localChange);session.done();}});}
+    void op(String name,JSONObject a){work(PreviewController.label(name)+"…",()->ed.apply(name,a));}
+    void toast(String t){Toast.makeText(this,t,Toast.LENGTH_SHORT).show();}
+    void sample(){work("载入示例…",()->{ed.open(Editor.decode(ImageDecoder.createSource(getAssets(),"sample.jpg")));runOnUiThread(this::newCanvas);});}
+    void newCanvas(){canvasSource=ed.original;tab=TABS[0];tool="";stage.reset();pages();refresh();}
+    void pick(int type){if(busy.get()){toast("请等待处理完成");return;}Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");startActivityForResult(i,type);}
+    @Override protected void onActivityResult(int req,int res,Intent data){super.onActivityResult(req,res,data);if(res!=RESULT_OK||data==null||data.getData()==null)return;Uri uri=data.getData();work("正在读取图片…",()->{Bitmap b=Editor.decode(ImageDecoder.createSource(getContentResolver(),uri));if(req==1){ed.open(b);runOnUiThread(this::newCanvas);}else{ed.composite(b,req==3);b.recycle();}});}
+    void pages(){
+        toolbar.removeAllViews();
+        LinearLayout nav=line(false);toolbar.addView(nav,new LinearLayout.LayoutParams(-1,-2));
+        for(int i=0;i<TABS.length;i++){
+            String t=TABS[i];boolean active=t.equals(tab);
+            TextView b=action(t,false,()->{if(!hasIdleCanvas())return;tab=t;tool="";stage.crop=null;stage.pending=null;stage.trail=null;stage.caption=null;pages();refresh();});
+            b.setTextSize(12);pad(b,0,6,0,5);b.setCompoundDrawablePadding(dp(3));
+            b.setCompoundDrawablesRelativeWithIntrinsicBounds(null,Ui.glyph(this,TAB_ICONS[i],active?MINT:DIM,21),null,null);
+            b.setMinHeight(dp(55));setSelectedStyle(b,active);state(b,active?"已选中":"");append(nav,b,i==0?0:2,1);
+        }
+        controls.removeAllViews();rule(controls);controls.setPadding(0,0,0,dp(4));
+        LinearLayout barTitle=line(false);pad(barTitle,15,7,15,5);
+        barTitle.addView(heading(tab,14),new LinearLayout.LayoutParams(0,-2,1));
+        TextView tip=label("滑动查看更多",12,DIM);tip.setCompoundDrawablesRelativeWithIntrinsicBounds(null,null,Ui.glyph(this,"expand",DIM,14),null);barTitle.addView(tip);controls.addView(barTitle);
+        LinearLayout c=scroll(controls);
+        c.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{View parent=(View)v.getParent();tip.setVisibility(r-l>parent.getWidth()-dp(28)?View.VISIBLE:View.GONE);});
+        switch(tab){
+            case "调色" -> {String[] titles={"亮度","对比","饱和","色温","色调","高光","阴影","曝光","锐化","模糊","柔化","暗角","颗粒"};for(int i=0;i<titles.length;i++){final int j=i;chip(c,titles[i],false,()->slider(titles[j],j<8?-100:0,100,j<8?0:35,false,Editor.ADJ[j]));}}
+            case "滤镜" -> {String[] titles={"自动增强","黑白","高反差","胶片","暖阳","冷调","柔彩","复古"};for(int i=0;i<titles.length;i++){final int j=i;chip(c,titles[i],false,()->slider(titles[j]+" · 强度",0,100,100,true,Editor.FILTER[j]));}}
+            case "变换" -> {chip(c,"裁剪",tool.equals("crop"),()->{tool="crop";stage.crop=new RectF(.12f,.12f,.88f,.88f);pages();refresh();});chip(c,"左转",false,()->op("rotate",args("degrees",-90)));chip(c,"右转",false,()->op("rotate",args("degrees",90)));chip(c,"水平翻转",false,()->op("flip",args()));chip(c,"垂直翻转",false,()->op("flip",args("vertical",true)));chip(c,"尺寸",false,this::resize);chip(c,"还原",false,()->op("reset",args()));if(tool.equals("crop")){LinearLayout row=scroll(controls);chip(row,"应用裁剪",false,()->{RectF q=stage.crop;if(q==null)return;op("crop",args("x",q.left,"y",q.top,"width",q.width(),"height",q.height()));tool="";stage.crop=null;stage.reset();pages();refresh();});for(String ratio:new String[]{"1:1","4:5","16:9"})chip(row,ratio,false,()->stage.aspect(ratio));}}
+            case "抠图" -> {chip(c,"一键抠图",false,()->op("cutout",args()));chip(c,"AI 背景虚化",false,()->op("subject_effect",args("effect","blur")));chip(c,"AI 主体彩色",false,()->op("subject_effect",args("effect","mono")));chip(c,"AI 聚光",false,()->op("subject_effect",args("effect","dim")));chip(c,"擦除边缘",tool.equals("brush")&&brush.equals("erase"),()->brush("erase"));chip(c,"恢复边缘",tool.equals("brush")&&brush.equals("restore"),()->brush("restore"));chip(c,"纯色背景",false,()->color("背景颜色",s->op("background",args("color",s))));chip(c,"图片背景",false,()->pick(2));}
+            case "画笔" -> {chip(c,"涂鸦",tool.equals("brush")&&brush.equals("draw"),()->brush("draw"));chip(c,"局部马赛克",tool.equals("brush")&&brush.equals("mosaic"),()->brush("mosaic"));chip(c,"局部擦除",tool.equals("brush")&&brush.equals("erase"),()->brush("erase"));chip(c,"笔色",false,()->color("画笔颜色",s->tint=s));}
+            case "添加" -> {chip(c,"添加文字",tool.equals("text"),this::text);chip(c,"叠加图片",false,()->pick(3));chip(c,"图片背景",false,()->pick(2));chip(c,"纯色背景",false,()->color("背景颜色",s->op("background",args("color",s))));}
+        }
+        if(tool.equals("brush")){LinearLayout row=scroll(controls);for(int i:new int[]{2,4,8,14})chip(row,"笔宽 "+i+"%",Math.abs(size-i/100d)<.001,()->{size=i/100d;pages();});}
+    }
+    boolean hasIdleCanvas(){if(stage.comparing){stage.comparing=false;refresh();}if(busy.get()){toast("正在处理图片，请稍候");return false;}return ed.current!=null;}
+    void brush(String mode){tool="brush";brush=mode;pages();refresh();}
+    interface Choose<T>{void get(T v);}
+    AlertDialog.Builder dialog(){return new AlertDialog.Builder(this,R.style.LumaDialog);}
+    AlertDialog show(AlertDialog d){d.show();for(int which:new int[]{-1,-2,-3}){Button b=d.getButton(which);if(b!=null)b.setMinHeight(dp(TOUCH));}return d;}
+    LinearLayout section(String title,String description){
+        LinearLayout l=line(true);pad(l,16,13,16,13);l.setBackground(Ui.shape(this,INFRA,14,LINE));
+        l.addView(heading(title,15));if(description!=null){gap(l,4);TextView desc=label(description,13,DIM);desc.setLineSpacing(0,1.22f);l.addView(desc);}return l;
+    }
+    ScrollView verticalScroll(View content){ScrollView s=new ScrollView(this);s.setFillViewport(false);s.addView(content);return s;}
+    void slider(String name,int low,int high,int initial,boolean filter,String key){
+        if(!hasIdleCanvas())return;
+        Bitmap original=ed.image();int version=ed.version;
+        LinearLayout l=line(true);pad(l,20,4,20,8);
+        ImageView image=new ImageView(this);image.setScaleType(ImageView.ScaleType.FIT_CENTER);image.setContentDescription("效果预览");
+        image.setBackground(Ui.shape(this,CANVAS,10,LINE));image.setClipToOutline(true);image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+        float k=Math.min(1f,360f/Math.max(original.getWidth(),original.getHeight()));
+        Bitmap source=Bitmap.createScaledBitmap(original,Math.max(1,Math.round(k*original.getWidth())),Math.max(1,Math.round(k*original.getHeight())),true);
+        image.setImageBitmap(source);l.addView(image,new LinearLayout.LayoutParams(-1,dp(getResources().getConfiguration().screenHeightDp<530?104:168)));gap(l,10);
+        LinearLayout values=line(false);values.addView(label("当前数值",13,DIM),new LinearLayout.LayoutParams(0,-2,1));
+        TextView val=label(""+initial,20,MINT);val.setFontFeatureSettings("tnum");values.addView(val);l.addView(values);
+        SeekBar slider=new SeekBar(this);slider.setMax(high-low);slider.setProgress(initial-low);slider.setKeyProgressIncrement(1);
+        slider.setProgressTintList(ColorStateList.valueOf(MINT));slider.setProgressBackgroundTintList(ColorStateList.valueOf(INPUT_EDGE));slider.setThumbTintList(ColorStateList.valueOf(MINT));
+        slider.setContentDescription(name+"，数值范围 "+low+" 至 "+high);l.addView(slider,new LinearLayout.LayoutParams(-1,dp(TOUCH)));
+        TextView hint=label("预览为缩略图，应用后才会修改画布。",13,DIM);l.addView(hint);
+        AlertDialog d=dialog().setTitle(name).setView(verticalScroll(l)).setNegativeButton("取消",null).setPositiveButton("应用",(v,w)->{
+            if(ed.version!=version){toast("画布已更新，请重新调节");return;}int value=slider.getProgress()+low;
+            if(value!=0)op(filter?"filter":"adjust",args("key",key,filter?"strength":"value",value));
+        }).create();
+        final class Render implements Runnable{
+            int revision;
+            public void run(){int ticket=revision;int v=slider.getProgress()+low;
+                if(!d.isShowing())return;
+                worker.execute(()->{try{
+                    Bitmap out=v==0?source:filter?Effects.filter(source,key,v):Effects.adjust(source,key,v);
+                    runOnUiThread(()->{if(d.isShowing()&&revision==ticket)image.setImageBitmap(out);});
+                }catch(Exception|OutOfMemoryError ignored){runOnUiThread(()->{if(d.isShowing()&&revision==ticket)hint.setText("暂时无法预览。仍可应用到画布。");});}});
+            }
+        }
+        Render render=new Render();
+        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            @Override public void onProgressChanged(SeekBar b,int v,boolean user){val.setText(""+(v+low));if(Build.VERSION.SDK_INT>=30)b.setStateDescription(""+(v+low));render.revision++;slider.removeCallbacks(render);slider.postDelayed(render,100);}
+            @Override public void onStartTrackingTouch(SeekBar b){}
+            @Override public void onStopTrackingTouch(SeekBar b){}
+        });
+        d.setOnDismissListener(v->slider.removeCallbacks(render));show(d);render.run();
+    }
+    void color(String name,Choose<String> use){
+        String[] names={"白","黑","浅蓝","薄荷绿","暖杏","粉"};
+        String[] values={"#FFFFFF","#141414","#A9D9F6","#9BF5CE","#F8D3A5","#F6BCCC"};
+        LinearLayout l=line(true);pad(l,20,6,20,6);
+        AlertDialog dialog=dialog().setTitle(name).setView(verticalScroll(l)).setNegativeButton("取消",null).create();
+        for(int i=0;i<values.length;i+=2){LinearLayout row=line(false);
+            for(int j=i;j<i+2;j++){
+                String value=values[j];TextView b=action(names[j],false,()->{dialog.dismiss();use.get(value);});
+                GradientDrawable swatch=Ui.shape(this,Color.parseColor(value),11,INPUT_EDGE);swatch.setSize(dp(21),dp(21));
+                b.setCompoundDrawablesRelativeWithIntrinsicBounds(swatch,null,null,null);b.setCompoundDrawablePadding(dp(4));append(row,b,j==i?0:8,1);
+            }
+            l.addView(row);gap(l,8);
+        }
+        l.addView(action("自定义色值",false,()->{dialog.dismiss();input(name,"#FFFFFF","输入 #RRGGBB 或 #AARRGGBB",v->{Editor.color(args("x",v),"x",0);use.get(v);});}));show(dialog);
+    }
+    void input(String title,String init,String instruction,Choose<String> use){
+        EditText t=new EditText(this);t.setId(View.generateViewId());t.setText(init);t.setHintTextColor(DIM);t.setTextColor(TEXT);t.setTextSize(16);t.setSelectAllOnFocus(true);
+        t.setMinHeight(dp(TOUCH));t.setBackground(Ui.shape(this,INFRA,12,INPUT_EDGE));pad(t,12,10,12,10);
+        LinearLayout l=line(true);pad(l,20,4,20,4);TextView caption=label(instruction,14,DIM);caption.setLabelFor(t.getId());l.addView(caption);gap(l,10);l.addView(t);
+        AlertDialog d=dialog().setTitle(title).setView(verticalScroll(l)).setNegativeButton("取消",null).setPositiveButton("应用",null).create();
+        t.requestFocus();d.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);show(d);
+        d.getButton(-1).setOnClickListener(v->{try{use.get(t.getText().toString().trim());d.dismiss();}catch(IllegalArgumentException e){t.setError(e.getMessage());t.requestFocus();}});
+    }
+    void text(){input("添加文字","","输入 1–200 字，应用后在画布上点按定位。",s->{
+        if(s.isEmpty()||s.length()>200)throw new IllegalArgumentException("请输入 1–200 字");tool="text";stage.caption=s;pages();refresh();});}
+    void resize(){Bitmap b=ed.image();input("调整尺寸",b.getWidth()+" × "+b.getHeight(),"宽度 × 高度（像素）。单边最多 4096，总计不超过 1200 万像素。",s->{
+        String[] parts=s.split("\\s*[xX×*,， ]\\s*");int w,h;
+        try{if(parts.length!=2)throw new NumberFormatException();w=Integer.parseInt(parts[0]);h=Integer.parseInt(parts[1]);}
+        catch(NumberFormatException e){throw new IllegalArgumentException("请输入宽度 × 高度，如 1080 × 1440");}
+        if(w<1||h<1||w>4096||h>4096||(long)w*h>12_000_000)throw new IllegalArgumentException("请使用 1–4096 的宽高，总计不超过 1200 万像素");
+        op("resize",args("width",w,"height",h));
+    });}
+    void export(){
+        if(!hasIdleCanvas())return;
+        show(dialog().setTitle("导出到相册").setItems(new String[]{"PNG · 保留透明背景","JPG · 高画质，透明处填白"},(d,i)->work("正在导出…",()->{
+            Uri u=ed.export(i==0?"png":"jpg",95);
+            runOnUiThread(()->{if(isDestroyed()||isFinishing())return;
+                show(dialog().setTitle("已保存到相册").setMessage("Pictures / LumaStudio").setNegativeButton("完成",null).setPositiveButton("分享",(dd,w)->{
+                    Intent share=new Intent(Intent.ACTION_SEND).setType(i==0?"image/png":"image/jpeg").putExtra(Intent.EXTRA_STREAM,u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivity(Intent.createChooser(share,"分享图片"));
+                }).create());
+            });
+        })).setNegativeButton("取消",null).create());
+    }
+    void mcp(){
+        if(session.starting){toast("正在启动 MCP…");return;}
+        String key=session.token;
+        if(session.server==null||key==null){
+            show(dialog().setTitle("开启 MCP 协作？").setMessage("服务仅在本机运行。持有密钥的 Agent 可导入图片、查看和修改画布、保存成品。使用外部模型时，Agent 可能把图片发给模型提供商。\n\n开启后，可在通知栏查看进度或停止服务。悬浮预览需要另行授权。")
+                .setNegativeButton("取消",null).setPositiveButton("开启",(d,i)->{
+                    if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
+                        requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},44);
+                    else startMcp();
+                }).create());return;
+        }
+        if(mcpPanel!=null&&mcpPanel.isShowing())return;
+        LinearLayout content=line(true);pad(content,18,6,18,8);
+        TextView note=label("可以在悬浮窗或服务通知里点「选图」，导入后回到 Agent 下指令。已有编辑时，需确认后才会替换画布。",14,DIM);note.setLineSpacing(0,1.22f);content.addView(note);gap(content,16);
+        LinearLayout connection=section("连接本机 Agent","在 Agent 的 MCP 设置里填写以下信息。只向可信的 Agent 提供密钥。");
+        copyEntry(connection,"服务器地址",Bridge.URL,"复制地址",false);gap(connection,12);rule(connection);
+        copyEntry(connection,"Bearer 密钥","••••••••  "+key.substring(Math.max(0,key.length()-4)),"复制密钥",true);content.addView(connection);gap(content,14);
+        PreviewController p=session.preview;
+        LinearLayout preview=section("悬浮预览",p.enabled()?"在其他应用上方选图、看进度和成品。轻点标题收起，拖动标题或小按钮可移动。":"开启后可在其他应用上方选图、看进度和成品。请按系统提示授权映简。");
+        gap(preview,12);preview.addView(action(p.enabled()?"关闭悬浮预览":"开启悬浮预览",!p.enabled(),this::togglePreview));gap(preview,8);
+        preview.addView(action("应用内试看",false,this::demoPreview));
+        if(p.enabled()){
+            CheckBox pin=new CheckBox(this);pin.setText("待机显示映简按钮 · 点击展开，拖动移位");pin.setTextSize(14);pin.setTextColor(TEXT);pin.setChecked(p.pinned());pin.setMinHeight(dp(TOUCH));
+            pin.setOnCheckedChangeListener((v,on)->p.configure(true,on));preview.addView(pin);
+        }
+        content.addView(preview);gap(content,14);
+        LinearLayout system=section("后台运行","切回 Agent 后若连接超时，请在系统设置中允许映简后台活动。");
+        if(!getSystemService(NotificationManager.class).areNotificationsEnabled()){gap(system,8);system.addView(label("通知已关闭，服务仍会在后台运行。",13,DIM));}
+        gap(system,12);system.addView(action("打开系统应用设置",false,()->{
+            try{startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.fromParts("package",getPackageName(),null)));}
+            catch(ActivityNotFoundException e){toast("请在系统设置中找到映简的耗电管理");}
+        }));content.addView(system);
+        mcpPanel=show(dialog().setTitle("MCP 协作 · 运行中").setView(verticalScroll(content))
+            .setNegativeButton("停止服务",(d,i)->McpForeground.stop(this)).setPositiveButton("完成",null).create());
+    }
+    void copyEntry(LinearLayout body,String title,String value,String button,boolean secret){
+        gap(body,12);body.addView(label(title,13,DIM));TextView line=label(value,14,TEXT);line.setTextDirection(View.TEXT_DIRECTION_LTR);line.setTypeface(Typeface.MONOSPACE);line.setTextIsSelectable(!secret);body.addView(line);gap(body,8);
+        body.addView(action(button,false,()->{
+            String current=secret?session.token:Bridge.URL;if(current==null){toast("MCP 已关闭");return;}
+            ClipData clip=ClipData.newPlainText(title,current);
+            if(secret){PersistableBundle meta=new PersistableBundle();meta.putBoolean("android.content.extra.IS_SENSITIVE",true);clip.getDescription().setExtras(meta);}
+            getSystemService(ClipboardManager.class).setPrimaryClip(clip);
+            if(Build.VERSION.SDK_INT<33)toast(secret?"已复制密钥":"已复制地址");
+        }));
+    }
+    @Override public void onRequestPermissionsResult(int req,String[] perms,int[] grants){super.onRequestPermissionsResult(req,perms,grants);if(req==44){if(grants.length==0||grants[0]!=android.content.pm.PackageManager.PERMISSION_GRANTED)toast("通知未授权：服务会运行，通知可能不显示");startMcp();}}
+    void startMcp(){session.starting=true;showMcpWhenStarted=true;refresh();McpForeground.start(this);}
+    final class Stage extends View {
+        final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG); final RectF imageRect=new RectF();
+        boolean comparing, pinching; RectF crop; JSONArray pending; String caption; Path trail; float sx,sy,ox,oy,z=1,dx,dy; int lastW,lastH; final ScaleGestureDetector pinch;
+        Stage(){super(Main.this);setContentDescription("照片画布");pinch=new ScaleGestureDetector(Main.this,new ScaleGestureDetector.SimpleOnScaleGestureListener(){@Override public boolean onScale(ScaleGestureDetector d){z=Math.max(1,Math.min(5,z*d.getScaleFactor()));if(z==1){dx=0;dy=0;}invalidate();return true;}});}
+        void fit(){z=1;dx=dy=0;invalidate();}
+        void reset(){comparing=false;pinching=false;crop=null;pending=null;trail=null;caption=null;imageRect.setEmpty();lastW=lastH=0;fit();}
+        @Override protected void onDraw(Canvas c){super.onDraw(c);Editor.Frame f=ed.current;if(f==null)return;Bitmap b=comparing?ed.original:f.image();if(b==null)return;
+            int w=b.getWidth(),h=b.getHeight();if(!comparing&&(lastW!=w||lastH!=h)){lastW=w;lastH=h;z=1;dx=dy=0;}
+            float k=Math.min(Math.max(1,getWidth()-dp(26))/(float)w,Math.max(1,getHeight()-dp(20))/(float)h)*z;
+            float px=(getWidth()-w*k)/2+dx,py=(getHeight()-h*k)/2+dy;imageRect.set(px,py,px+w*k,py+h*k);
+            c.save();c.clipRect(imageRect);int tile=dp(11);int startX=Math.max(0,(int)Math.floor(-imageRect.left/tile)),startY=Math.max(0,(int)Math.floor(-imageRect.top/tile));int nx=Math.min((int)Math.ceil(imageRect.width()/tile),(int)Math.ceil((getWidth()-imageRect.left)/tile)),ny=Math.min((int)Math.ceil(imageRect.height()/tile),(int)Math.ceil((getHeight()-imageRect.top)/tile));p.setStyle(Paint.Style.FILL);
+            for(int j=startY;j<ny;j++)for(int i=startX;i<nx;i++){p.setColor((i+j)%2==0?0xff48504f:0xff323938);float x=px+i*tile,y=py+j*tile;c.drawRect(x,y,x+tile,y+tile,p);}
+            p.setColor(Color.WHITE);c.drawBitmap(b,null,imageRect,p);
+            if(!comparing&&trail!=null&&tool.equals("brush")){p.setStrokeWidth((float)size*Math.min(imageRect.width(),imageRect.height()));p.setStyle(Paint.Style.STROKE);p.setStrokeCap(Paint.Cap.ROUND);p.setStrokeJoin(Paint.Join.ROUND);p.setColor(brush.equals("draw")?Color.parseColor(tint):0xaa9bf5ce);c.drawPath(trail,p);p.setStyle(Paint.Style.FILL);}
+            if(!comparing&&crop!=null&&tool.equals("crop")){float l=px+crop.left*imageRect.width(),r=px+crop.right*imageRect.width(),t=py+crop.top*imageRect.height(),bt=py+crop.bottom*imageRect.height();p.setColor(0x99101314);c.drawRect(px,py,imageRect.right,t,p);c.drawRect(px,bt,imageRect.right,imageRect.bottom,p);c.drawRect(px,t,l,bt,p);c.drawRect(r,t,imageRect.right,bt,p);p.setColor(MINT);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(1));c.drawRect(l,t,r,bt,p);p.setColor(0x99ffffff);for(int i=1;i<3;i++){float x=l+(r-l)*i/3,y=t+(bt-t)*i/3;c.drawLine(x,t,x,bt,p);c.drawLine(l,y,r,y,p);}p.setStyle(Paint.Style.FILL);}
+            p.setColor(0x26ffffff);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(1));
+            c.drawRect(imageRect.left+.5f,imageRect.top+.5f,imageRect.right-.5f,imageRect.bottom-.5f,p);p.setStyle(Paint.Style.FILL);
+            c.restore();
+        }
+        void aspect(String ratio){Bitmap b=ed.image();String[] parts=ratio.split(":");float k=Float.parseFloat(parts[0])/Float.parseFloat(parts[1])*b.getHeight()/b.getWidth();float w=Math.min(.98f,.98f*k),h=w/k;crop=new RectF((1-w)/2,(1-h)/2,(1+w)/2,(1+h)/2);invalidate();}
+        JSONObject strokeArgs(JSONArray points){return args("mode",brush,"points",points,"size",size,"color",tint);}
+        @Override public boolean onTouchEvent(android.view.MotionEvent e){
+            if(ed.current==null||busy.get()||comparing)return false;int a=e.getActionMasked();float x=e.getX(),y=e.getY();
+            pinch.onTouchEvent(e);if(e.getPointerCount()>1){pinching=true;pending=null;trail=null;invalidate();return true;}if(pinching){if(a==1||a==3)pinching=false;return true;}
+            if(imageRect.isEmpty())return false;float u=Math.max(0,Math.min(1,(x-imageRect.left)/imageRect.width())),v=Math.max(0,Math.min(1,(y-imageRect.top)/imageRect.height()));
+            if(a==0){if(!imageRect.contains(x,y))return false;sx=u;sy=v;ox=x;oy=y;brushVersion=ed.version;if(tool.equals("brush")){pending=new JSONArray().put(new JSONArray(java.util.Arrays.asList(u,v)));trail=new Path();trail.moveTo(x,y);trail.lineTo(x+.01f,y);}}
+            else if(a==2){if(brushVersion!=ed.version){pending=null;trail=null;return true;}if(tool.equals("brush")&&pending!=null&&pending.length()<2048){pending.put(new JSONArray(java.util.Arrays.asList(u,v)));trail.lineTo(x,y);}else if(tool.equals("crop")&&Math.abs(u-sx)>.02&&Math.abs(v-sy)>.02){crop=new RectF(Math.min(u,sx),Math.min(v,sy),Math.max(u,sx),Math.max(v,sy));}else if(tool.isEmpty()&&z>1){dx+=x-ox;dy+=y-oy;dx=Math.max(-imageRect.width()/2,Math.min(imageRect.width()/2,dx));dy=Math.max(-imageRect.height()/2,Math.min(imageRect.height()/2,dy));}ox=x;oy=y;}
+            else if(a==1){if(brushVersion==ed.version&&tool.equals("brush")&&pending!=null)op("stroke",strokeArgs(pending));else if(brushVersion==ed.version&&tool.equals("text")&&caption!=null){String s=caption;caption=null;tool="";pages();op("text",args("text",s,"x",u,"y",v));}pending=null;trail=null;performClick();}else if(a==3){pending=null;trail=null;}
+            invalidate();return true;
+        }
+        @Override public boolean performClick(){super.performClick();return true;}
+    }
+}

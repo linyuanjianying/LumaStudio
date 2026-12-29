@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="luma_window">#121617</color>
+    <color name="luma_panel">#1B2122</color>
+    <color name="luma_text">#F1F7F4</color>
+    <color name="luma_muted">#AEBDB9</color>
+    <color name="luma_accent">#9BF5CE</color>
+    <style name="LumaTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/luma_window</item>
+        <item name="android:colorBackground">@color/luma_window</item>
+        <item name="android:colorAccent">@color/luma_accent</item>
+        <item name="android:textColorPrimary">@color/luma_text</item>
+        <item name="android:textColorSecondary">@color/luma_muted</item>
+        <item name="android:statusBarColor">@color/luma_window</item>
+        <item name="android:navigationBarColor">@color/luma_window</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:forceDarkAllowed">false</item>
+        <item name="android:alertDialogTheme">@style/LumaDialog</item>
+    </style>
+    <style name="LumaPicker" parent="LumaTheme">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowDisablePreview">true</item>
+        <item name="android:backgroundDimEnabled">false</item>
+    </style>
+    <style name="LumaDialog" parent="android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">@color/luma_accent</item>
+        <item name="android:colorBackgroundFloating">@color/luma_panel</item>
+        <item name="android:textColorPrimary">@color/luma_text</item>
+        <item name="android:textColorSecondary">@color/luma_muted</item>
+        <item name="android:backgroundDimAmount">0.62</item>
+    </style>
+</resources>

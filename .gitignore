@@ -1,0 +1,14 @@
+/build/
+*.log
+*.apk
+*.zip
+*.p12
+*.jks
+*.keystore
+*.pem
+*.key
+*.pass
+.env*
+local.properties
+.luma-sign/
+__pycache__/

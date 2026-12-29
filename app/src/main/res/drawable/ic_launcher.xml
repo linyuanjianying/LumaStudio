@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+
+    <!-- Standalone tile; no launcher mask or theme tint required. -->
+    <path android:pathData="M54,1 C76,1 88,1 97.5,10.5 C107,20 107,32 107,54 C107,76 107,88 97.5,97.5 C88,107 76,107 54,107 C32,107 20,107 10.5,97.5 C1,88 1,76 1,54 C1,32 1,20 10.5,10.5 C20,1 32,1 54,1 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="26" android:startY="1" android:endX="70" android:endY="105"
+                android:startColor="#243A38" android:centerColor="#162223" android:endColor="#101315" />
+        </aapt:attr>
+    </path>
+
+    <!-- An italic L folds over to become a lit ridgeline. -->
+    <path android:pathData="M21.8,62.4 L30.4,34.7 C33.2,25.8 39.2,22 48,22 L54,22 C56.1,22 57.1,23.8 56.2,25.7 L40,60.4 C36.5,67.8 38.6,74.2 45.6,79.4 L35,81 C24.6,81 18.4,73.3 21.8,62.4 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="40" android:startY="22" android:endX="29" android:endY="73"
+                android:startColor="#CCFFE6" android:centerColor="#87F3C6" android:endColor="#15947B" />
+        </aapt:attr>
+    </path>
+    <path android:pathData="M20.9,66.6 C23.2,73.4 33.2,71.3 44.6,62.7 L55.9,54 C69.2,43.8 81.9,48.9 88.2,60.4 C89.3,62.4 87.8,64.4 85.6,64.3 C79.8,64.1 75.7,66.8 69.7,72.1 C58.6,82 50.5,85 40.7,85 C29.2,85 19.7,79.3 20.9,66.6 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="29" android:startY="84" android:endX="78" android:endY="48"
+                android:startColor="#4BD3A8" android:centerColor="#9BF5CE" android:endColor="#DEFFEE" />
+        </aapt:attr>
+    </path>
+    <path android:pathData="M82.5,32.9 A10.3,10.3 0,1 1,61.9 32.9 A10.3,10.3 0,1 1,82.5 32.9 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="68" android:startY="23" android:endX="77" android:endY="43"
+                android:startColor="#FFB77B" android:endColor="#FF735B" />
+        </aapt:attr>
+    </path>
+</vector>

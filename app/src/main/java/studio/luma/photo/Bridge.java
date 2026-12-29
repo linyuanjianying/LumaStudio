@@ -1,0 +1,89 @@
+package studio.luma.photo;
+
+import android.graphics.Bitmap;
+import android.util.Base64;
+import org.json.*;
+import java.io.ByteArrayOutputStream;
+
+final class Bridge implements McpServer.Handler {
+    interface Run { JSONObject execute(String name,JSONObject a) throws Exception; }
+    static final String URL="http://127.0.0.1:18765/mcp";
+    private final Run run;
+    Bridge(Run run){this.run=run;}
+    static JSONObject p(String type){return Editor.args("type",type);}
+    static JSONObject range(String kind,double lo,double hi){return Editor.args("type",kind,"minimum",lo,"maximum",hi);}
+    static JSONObject titles(String... values){return Editor.args("type","string","enum",new JSONArray(java.util.Arrays.asList(values)));}
+    static JSONObject def(String name,String desc,JSONObject props,String... required){return Editor.args("name",name,"description",desc,"inputSchema",Editor.args("type","object","properties",props,"required",new JSONArray(java.util.Arrays.asList(required)),"additionalProperties",false));}
+    public JSONArray tools(){
+        JSONObject rgb=p("string"),coord=range("number",0,1),positive=range("number",0,100);
+        JSONObject imageId=Editor.args("type","string","minLength",36,"maxLength",36,"description","upload_image 完成后返回的 image_id，不是路径或 URI。");
+        JSONObject layer=Editor.args("type","object","additionalProperties",false,"required",new JSONArray().put("kind"),"properties",Editor.args(
+            "kind",titles("rect","oval","path","text"),"x",coord,"y",coord,"width",coord,"height",coord,"radius",coord,"fill",rgb,"gradient",rgb,"stroke",rgb,"weight",range("number",.0001,.3),"rotation",range("number",-360,360),"text",p("string"),"bold",p("boolean"),"closed",p("boolean"),"points",Editor.args("type","array","minItems",2,"maxItems",512,"items",Editor.args("type","array","items",coord,"minItems",2,"maxItems",6))));
+        return new JSONArray()
+            .put(def("new_canvas","新建空画布，默认白色，透明用 #00000000，最多1200万像素。已有画布先获用户同意清除当前画布和历史才传 replace=true。",Editor.args("width",range("integer",1,4096),"height",range("integer",1,4096),"color",rgb,"replace",p("boolean")),"width","height"))
+            .put(def("draw_layers","按顺序绘制并合成一次可撤销位图。坐标0–1；rect/oval/text 用左上 x,y 和 width,height；text 单行自动适配，可 bold。path 的 points 首项[x,y]，后续每项为直线终点或二次/三次贝塞尔控制点和终点的平铺数组(4/6数)，closed 闭合。fill 填色，gradient 为渐变终色，stroke 描边，weight、radius 相对短边，rotation 顺时针度数，颜色 #RRGGBB 或 #AARRGGBB。",Editor.args("layers",Editor.args("type","array","minItems",1,"maxItems",64,"items",layer)),"layers"))
+            .put(def("subject_effect","离线 U²-NetP 识别主体，保持主体，仅虚化 blur、黑白 mono 或压暗 dim 背景。",Editor.args("effect",titles("blur","mono","dim"),"strength",range("number",1,100),"threshold",range("number",.05,.95),"feather",coord),"effect"))
+            .put(def("repair","矩形局部修复，左上及宽高均归一化。默认周边插值适合平滑区域，可指定同尺寸仿制源左上 sx,sy，或 color 纯色覆盖。非生成式。",Editor.args("x",coord,"y",coord,"width",coord,"height",coord,"sx",coord,"sy",coord,"color",rgb),"x","y","width","height"))
+            .put(def("replace_text","原位改字：矩形周边插值抹除或 background 纯色覆盖，再居中排版单行文字，非 OCR。归一化左上及宽高，color 字色。",Editor.args("x",coord,"y",coord,"width",coord,"height",coord,"text",p("string"),"background",rgb,"color",rgb,"bold",p("boolean")),"x","y","width","height","text"))
+            .put(def("local_adjust","对矩形选区单独调色或模糊等，归一化左上及宽高，feather 边缘羽化占选区短边比例，模糊锐化等只支持非负。",Editor.args("x",coord,"y",coord,"width",coord,"height",coord,"key",titles(Editor.ADJ),"value",range("number",-100,100),"feather",range("number",0,.5)),"x","y","width","height","key","value"))
+            .put(def("status","查看映简画布、操作名称、进行阶段、尺寸和撤销步数。",Editor.args()))
+            .put(def("preview","读取当前画布的缩略图；不会读取手机相册。",Editor.args()))
+            .put(def("upload_image","暂存客户端已取得的静态 PNG、JPEG 或 WebP 原始字节，不改变画布。不接收文件路径、URI 或网址。小图仅传 data；分块时首块传 final=false，按返回的 upload_id 和 next_offset 顺序传后续块。每块独立 Base64 编码（原始字节最多 300 KiB），只有末块传 final=true；省略 final 视为末块。单图最多 16 MiB；完成后返回 image_id。",Editor.args(
+                "data",Editor.args("type","string","minLength",4,"maxLength",AttachmentStore.MAX_BASE64,"description","标准 Base64，按块独立编码，需要时带 = 填充，不含换行或 data: 前缀。"),
+                "upload_id",Editor.args("type","string","minLength",36,"maxLength",36,"description","首块省略；后续块必须是上一次返回的 upload_id。"),
+                "offset",Editor.args("type","integer","minimum",0,"maximum",AttachmentStore.MAX_BYTES,"description","图片原始字节的偏移；首块为 0（可省略），后续块必填且等于上次的 next_offset。"),
+                "final",Editor.args("type","boolean","default",true,"description","本块是否为末块；非末块请传 false。")),"data"))
+            .put(def("import_image","将已上传图片导入为新画布。已有编辑时不会默认覆盖；仅当用户已确认放弃当前编辑和撤销历史时传 replace=true。",Editor.args("image_id",imageId,"replace",Editor.args("type","boolean","default",false)),"image_id"))
+            .put(def("add_image","将已上传图片叠加到当前画布中央，保留透明度，操作可撤销。",Editor.args("image_id",imageId),"image_id"))
+            .put(def("replace_background","用已上传图片填充当前画布底层，居中裁切铺满。请先抠图或擦除以露出背景，操作可撤销。",Editor.args("image_id",imageId),"image_id"))
+            .put(def("get_result","只读获取当前成品预览（与 finish 同格式和尺寸上限），返回标准 MCP 图片内容。不保存、不改变画布、不更新悬浮预览。",Editor.args()))
+            .put(def("adjust","调色、曝光、锐化、模糊、柔肤、暗角和颗粒；效果项仅支持 0–100。",Editor.args("key",titles(Editor.ADJ),"value",range("number",-100,100)),"key","value"))
+            .put(def("filter","对当前画布应用滤镜；auto 为自动增强。",Editor.args("key",titles(Editor.FILTER),"strength",positive),"key"))
+            .put(def("cutout","对当前画布离线去背景，保留透明度。全部修改完成后调用 finish 一次，返回成品并更新映简悬浮窗。",Editor.args("threshold",range("number",.05,.95),"feather",coord)))
+            .put(def("background","在当前图像后填充颜色；请先抠图以露出背景。color 采用 #RRGGBB 或 #AARRGGBB。",Editor.args("color",rgb),"color"))
+            .put(def("crop","归一化比例裁剪，原点在左上，范围不得超出画布。",Editor.args("x",coord,"y",coord,"width",coord,"height",coord),"x","y","width","height"))
+            .put(def("rotate","按顺时针旋转，角度为 90 的整数倍。",Editor.args("degrees",range("integer",-270,270)),"degrees"))
+            .put(def("flip","翻转，默认水平；vertical=true 为垂直。",Editor.args("vertical",p("boolean"))))
+            .put(def("resize","改变画布尺寸，最多 1200 万像素。",Editor.args("width",range("integer",1,4096),"height",range("integer",1,4096)),"width","height"))
+            .put(def("text","添加居中文字。x/y 为中心点，size 为图像短边的比例。",Editor.args("text",p("string"),"x",coord,"y",coord,"size",range("number",.01,.6),"color",rgb),"text"))
+            .put(def("stroke","在画布上涂鸦、擦除 alpha、恢复抠图边缘或局部打码。points 格式 [[x,y],...] 均为 0–1；size 是相对短边的笔宽。",Editor.args("mode",titles("draw","erase","restore","mosaic"),"points",Editor.args("type","array","minItems",1,"maxItems",2048,"items",Editor.args("type","array","minItems",2,"maxItems",2,"items",coord)),"size",range("number",.002,.35),"color",rgb,"block",range("integer",2,512)),"points"))
+            .put(def("mosaic","将整张图像像素化；局部使用 stroke。",Editor.args("block",range("integer",2,512))))
+            .put(def("undo","撤销一步。",Editor.args())).put(def("redo","重做一步。",Editor.args()))
+            .put(def("reset","恢复到本次导入的原图，本操作可撤销。",Editor.args()))
+            .put(def("finish","完成本轮修图；返回标准图片内容并刷新映简悬浮预览，画布保持打开以便继续修改。整项完成时调用一次。仅用户要求保存时传 save=true，默认不另存相册；保存 PNG 可保留透明度。",Editor.args("save",p("boolean"),"format",titles("png","jpg"),"quality",range("integer",1,100))))
+            .put(def("export","另存完整成品到 Pictures/LumaStudio 并返回成品预览，不覆盖原图。PNG 保留透明度。已调用本工具则无需再调 finish。",Editor.args("format",titles("png","jpg"),"quality",range("integer",1,100))));
+    }
+    public JSONObject call(String name,JSONObject a) throws Exception {
+        JSONArray catalog=tools();for(int i=0;i<catalog.length();i++){
+            JSONObject t=catalog.getJSONObject(i);if(!name.equals(t.optString("name")))continue;
+            JSONObject definition=t.getJSONObject("inputSchema");JSONArray req=definition.getJSONArray("required");
+            for(int j=0;j<req.length();j++)if(a.isNull(req.getString(j)))throw new IllegalArgumentException("缺少参数："+req.getString(j));
+            for(var keys=a.keys();keys.hasNext();){String k=keys.next();JSONObject spec=definition.getJSONObject("properties").optJSONObject(k);if(spec==null)throw new IllegalArgumentException("未知参数："+k);String type=spec.getString("type");Object value=a.get(k);if(!(switch(type){case "string" -> value instanceof String;case "boolean" -> value instanceof Boolean;case "array" -> value instanceof JSONArray;default -> value instanceof Number;}))throw new IllegalArgumentException("参数类型错误："+k);}
+            return run.execute(name,a);
+        }
+        return null;
+    }
+    static JSONObject text(JSONObject j){return Editor.args("content",new JSONArray().put(Editor.args("type","text","text",j.toString())),"structuredContent",j);}
+    static JSONObject preview(Bitmap bitmap){return Editor.args("content",new JSONArray().put(image(bitmap,400,false)));}
+    static JSONObject finish(Bitmap bitmap, JSONObject meta) throws org.json.JSONException {
+        JSONObject result=text(meta);
+        result.getJSONArray("content").put(image(bitmap,1200,true));
+        return result;
+    }
+    private static JSONObject image(Bitmap b,int max,boolean preferWebp) {
+        // Bound before base64; keep the entire JSON response at 1 MiB.
+        final int limit=690*1024;
+        for(int edge=max;edge>=100;edge=edge*3/4){
+            double scale=Math.min(1d,(double)edge/Math.max(b.getWidth(),b.getHeight()));
+            Bitmap small=Bitmap.createScaledBitmap(b,Math.max(1,(int)Math.round(scale*b.getWidth())),Math.max(1,(int)Math.round(scale*b.getHeight())),true);
+            try {
+                ByteArrayOutputStream raw=new ByteArrayOutputStream(48*1024);
+                boolean webp=preferWebp;
+                Bitmap.CompressFormat format=webp?(android.os.Build.VERSION.SDK_INT>=30?Bitmap.CompressFormat.WEBP_LOSSY:Bitmap.CompressFormat.WEBP):Bitmap.CompressFormat.PNG;
+                if(small.compress(format,88,raw)&&raw.size()>0&&raw.size()<=limit)
+                    return Editor.args("type","image","mimeType",webp?"image/webp":"image/png","data",Base64.encodeToString(raw.toByteArray(),Base64.NO_WRAP));
+            }finally{if(small!=b)small.recycle();}
+        }
+        throw new IllegalStateException("无法压缩成品预览");
+    }
+}
