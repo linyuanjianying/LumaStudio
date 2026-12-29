@@ -8,7 +8,8 @@ ANDROID="$SDK/platforms/android-35/android.jar"
 AAPT=${AAPT2:-"$SDK/build-tools/36.0.0/aapt2"}
 TOOLS="$SDK/build-tools/35.0.0/lib"
 SIGN=${LUMA_SIGN_DIR:-/root/.luma-sign}
-SRC="$PWD/app/src/main"
+ROOT="$PWD"
+SRC="$ROOT/app/src/main"
 if [[ -n ${ORT_AAR:-} ]]; then
     AARS=("$(realpath -- "$ORT_AAR")")
 else
@@ -33,10 +34,10 @@ PY
 unzip -q "${AARS[0]}" classes.jar jni/arm64-v8a/libonnxruntime{,4j_jni}.so
 mv jni lib
 mkdir assets
-cp "$SRC"/assets/*.{jpg,txt} assets/
+cp "$SRC"/assets/{sample.jpg,ORT_LICENSE.txt,U2Net-LICENSE.txt,u2netp.onnx} assets/
 "$AAPT" compile --dir "$SRC/res" -o res.zip
 "$AAPT" link --manifest "$SRC/AndroidManifest.xml" -I "$ANDROID" --java gen \
-    --min-sdk-version 29 --target-sdk-version 35 --version-code 9 --version-name 1.7.0 \
+    --min-sdk-version 29 --target-sdk-version 35 --version-code 10 --version-name 1.7.1 \
     -A assets -o unsigned.apk res.zip
 mapfile -d '' -t sources < <(find "$SRC/java" gen -name '*.java' -type f -print0 | sort -z)
 javac --release 17 -encoding UTF-8 -proc:none -classpath "$ANDROID:classes.jar" -d classes "${sources[@]}"
@@ -47,6 +48,7 @@ zip -q -j unsigned.apk dex/classes*.dex
 zip -q -6 unsigned.apk lib/arm64-v8a/*.so
 "$ZIPALIGN" -f 4 unsigned.apk aligned.apk
 "$ZIPALIGN" -c 4 aligned.apk
+python3 "$ROOT/tests/check_model.py" aligned.apk
 if [[ ${1:-} == --unsigned ]]; then
     mv aligned.apk ../Luma-unsigned.apk
     exit 0

@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - name: Build and test unsigned ARM64 APK
+      - name: Build unsigned ARM64 APK and verify bundled offline model
         shell: bash
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
@@ -24,6 +24,7 @@ jobs:
           export ORT_AAR="$RUNNER_TEMP/ort.aar"
           curl --proto '=https' --fail --retry 3 --silent --show-error -o "$ORT_AAR" https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/1.30.0/onnxruntime-android-1.30.0.aar
           bash build.sh --unsigned
+          python3 tests/check_model.py build/Luma-unsigned.apk
           APK=build/Luma-unsigned.apk bash tests/compile.sh
           sha256sum build/Luma-unsigned.apk
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6

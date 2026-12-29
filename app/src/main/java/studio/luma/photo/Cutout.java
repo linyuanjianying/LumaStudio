@@ -6,12 +6,14 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Rect;
 
-import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
 import java.io.IOException;
-import java.io.InputStream;
+import java.math.BigInteger;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import java.util.Collections;
 
@@ -27,6 +29,10 @@ public final class Cutout {
     private static final int MAX_PIXELS = 12_000_000;
     // The supported export has six auxiliary outputs; 1959 is the fused sigmoid, not logits.
     private static final String OUTPUT = "1959";
+
+    private static final int MODEL_BYTES = 4_574_861;
+    private static final String MODEL_SHA256 =
+            "309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8";
 
     private Cutout() {}
 
@@ -62,7 +68,7 @@ public final class Cutout {
             matte.render(input, output);
             success = true;
             return output;
-        } catch (OrtException | IOException | LinkageError e) {
+        } catch (OrtException | LinkageError e) {
             throw new IllegalStateException("离线抠图模型加载或运行失败", e);
         } catch (OutOfMemoryError e) {
             throw new IllegalStateException("内存不足，请缩小图片后重试", e);
@@ -140,35 +146,22 @@ public final class Cutout {
         return values;
     }
 
-    static void install(Context ctx,android.net.Uri uri)throws Exception {
-        try(InputStream in=ctx.getContentResolver().openInputStream(uri)){
-            if(in==null)throw new IOException("无法读取文件");
-            java.io.BufferedInputStream input=new java.io.BufferedInputStream(in);input.mark(4);
-            boolean apk=input.read()==80&&input.read()==75;input.reset();
-            byte[] model;
-            if(apk){
-                try(var z=new java.util.zip.ZipInputStream(input)){
-                    java.util.zip.ZipEntry entry;
-                    do{entry=z.getNextEntry();if(entry==null)throw new IOException("请选择旧版映简 APK 或 u2netp.onnx");}while(!entry.getName().equals("assets/u2netp.onnx"));
-                    model=verified(z);
-                }
-            }else model=verified(input);
-            try(var out=ctx.openFileOutput("u2netp.onnx",Context.MODE_PRIVATE)){out.write(model);}
+    private static byte[] readModel(Context ctx) {
+        // Read only the APK asset. A previous installation's files are not required or used.
+        try (DataInputStream in = new DataInputStream(ctx.getAssets().open("u2netp.onnx"))) {
+            byte[] data = new byte[MODEL_BYTES];
+            in.readFully(data);
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(data);
+            if (in.read() != -1 || !MODEL_SHA256.equals(new BigInteger(1, digest).toString(16))) {
+                throw new IllegalStateException("内置抠图模型校验失败，请重新安装映简");
+            }
+            return data;
+        } catch (IOException | NoSuchAlgorithmException e) {
+            throw new IllegalStateException("无法读取内置抠图模型，请重新安装映简", e);
         }
     }
-    static byte[] verified(InputStream stream)throws Exception{
-        ByteArrayOutputStream bytes=new ByteArrayOutputStream();byte[] block=new byte[32768];int n;
-        while((n=stream.read(block))!=-1){if(bytes.size()+n>5000000)throw new IOException("文件太大");bytes.write(block,0,n);}
-        byte[] data=bytes.toByteArray();String hash=new java.math.BigInteger(1,java.security.MessageDigest.getInstance("SHA-256").digest(data)).toString(16);
-        if(!hash.equals("309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8"))throw new IOException("请使用映简 1.6.0 的抠图模型");
-        return data;
-    }
-    private static byte[] readModel(Context ctx) {
-        try(InputStream in=ctx.openFileInput("u2netp.onnx")){return verified(in);}
-        catch(Exception e){throw new IllegalStateException("请到抠图 → 导入模型，选择映简 1.6.0 APK 或原 u2netp.onnx");}
-    }
 
-    private static float[] predict(Context ctx, int[] guide) throws OrtException, IOException {
+    private static float[] predict(Context ctx, int[] guide) throws OrtException {
         OrtEnvironment env = OrtEnvironment.getEnvironment();
         try (OrtSession.SessionOptions opts = new OrtSession.SessionOptions()) {
             opts.setIntraOpNumThreads(1);

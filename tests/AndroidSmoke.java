@@ -1,11 +1,41 @@
 package studio.luma.photo;
 import android.graphics.*;
 import android.content.*;
+import android.content.res.AssetManager;
 import org.json.*;
 import static studio.luma.photo.Editor.args;
 public final class AndroidSmoke {
     static void check(boolean ok){if(!ok)throw new AssertionError();}
+    // app_process: pass --cutout /absolute/path/to/release.apk with its native libs on LD_LIBRARY_PATH.
+    static void cutout(String apk)throws Exception {
+        try (AssetManager assets=AssetManager.class.getConstructor().newInstance()) {
+            check((Integer)AssetManager.class.getMethod("addAssetPath",String.class).invoke(assets,apk)>0);
+            Context ctx=new ContextWrapper(null){
+                @Override public Context getApplicationContext(){return this;}
+                @Override public AssetManager getAssets(){return assets;}
+            };
+            Editor editor=new Editor(ctx);
+            Bridge bridge=new Bridge((name,a)->{editor.apply(name,a);return args();});
+            Bitmap src;
+            try(var in=assets.open("sample.jpg")){src=BitmapFactory.decodeStream(in);}
+            editor.open(src);
+            bridge.call("cutout",args());
+            Bitmap out=editor.image();
+            int w=src.getWidth(),h=src.getHeight();
+            check(w==out.getWidth() && h==out.getHeight() && out.hasAlpha());
+            int clear=0,opaque=0;
+            int[] row=new int[w];
+            for(int y=0;y<h;y++){
+                out.getPixels(row,0,w,0,y,w,1);
+                for(int c:row){if((c>>>24)==0)clear++;else if((c>>>24)==255)opaque++;}
+            }
+            check(clear>w*h/100 && opaque>w*h/100);
+            bridge.call("undo",args());check(editor.image()==src);
+            System.out.println("PASS offline cutout "+w+"x"+h+" clear="+clear+" opaque="+opaque+" partial="+(w*h-clear-opaque));
+        }
+    }
     public static void main(String[] argv)throws Exception {
+        if(argv.length==2 && argv[0].equals("--cutout")){cutout(argv[1]);argv=new String[0];}
         Editor editor=new Editor(new ContextWrapper(null){@Override public Context getApplicationContext(){return this;}});
         Bridge bridge=new Bridge((name,a)->{editor.apply(name,a);return args();});
         check(bridge.tools().length()==38);
