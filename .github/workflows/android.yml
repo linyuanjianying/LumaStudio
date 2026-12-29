@@ -19,7 +19,7 @@ jobs:
           export JAVA_HOME="$JAVA_HOME_21_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
           export ANDROID_SDK_ROOT="$ANDROID_HOME"
-          sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'build-tools;36.0.0'
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0' 'build-tools;36.0.0'
           export ZIPALIGN="$ANDROID_HOME/build-tools/35.0.0/zipalign"
           export ORT_AAR="$RUNNER_TEMP/ort.aar"
           curl --proto '=https' --fail --retry 3 --silent --show-error -o "$ORT_AAR" https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/1.30.0/onnxruntime-android-1.30.0.aar
