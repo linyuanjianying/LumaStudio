@@ -249,9 +249,10 @@ public final class Main extends Activity {
         brand.getChildAt(1).setVisibility(has?View.GONE:View.VISIBLE);
         brand.getChildAt(0).setVisibility(has&&getResources().getConfiguration().screenWidthDp<375?View.GONE:View.VISIBLE);
         dock.setVisibility(has?View.VISIBLE:View.GONE);
-        editorMeta.setVisibility(has?View.VISIBLE:View.GONE);controls.setVisibility(has?View.VISIBLE:View.GONE);toolbar.setVisibility(has?View.VISIBLE:View.GONE);
+        editorMeta.setVisibility(has?View.VISIBLE:View.GONE);controls.setVisibility(has?View.VISIBLE:View.GONE);toolbar.setVisibility(has&&!compactTools?View.VISIBLE:View.GONE);
         importButton.setVisibility(has?View.VISIBLE:View.GONE);save.setVisibility(has?View.VISIBLE:View.GONE);
         enabled(back,!running&&!stage.comparing&&ed.backward>0);enabled(next,!running&&!stage.comparing&&ed.forward>0);
+        state(back,"可撤销 "+ed.backward+" 步");state(next,"可重做 "+ed.forward+" 步");
         enabled(save,!running);enabled(importButton,!running);enabled(gallery,!running);enabled(example,!running);enabled(batch,!running);
         enabled(compare,has&&!running);enabled(fit,has&&!stage.comparing);
         if(compare.isSelected()!=stage.comparing){
@@ -321,6 +322,7 @@ public final class Main extends Activity {
         if(req<1||req>5||res!=RESULT_OK||data==null||data.getData()==null)return;
         Uri uri=data.getData();if(req==4||req==5){projectResult(uri,req==4);return;}
         work("正在读取图片…",()->{Bitmap b=Editor.decode(ImageDecoder.createSource(getContentResolver(),uri));if(req==1){ed.open(b);runOnUiThread(this::newCanvas);}else if(req==3)ed.addLayer(b,args());else{ed.composite(b,false);b.recycle();}});}
+    private boolean compactTools;
     void pages(){
         toolbar.removeAllViews();
         LinearLayout nav=line(false);toolbar.addView(nav,new LinearLayout.LayoutParams(-1,-2));
@@ -335,8 +337,13 @@ public final class Main extends Activity {
         LinearLayout barTitle=line(false);pad(barTitle,15,0,14,0);
         LinearLayout c=line(false);
         barTitle.addView(heading(tab,14),new LinearLayout.LayoutParams(0,-2,1));
+        TextView fold=action(compactTools?"展开工具":"收起工具",false,()->{
+            compactTools=!compactTools;pages();refresh();dock.scrollTo(0,0);
+        });
+        fold.setTextSize(13);pad(fold,8,4,8,4);append(barTitle,fold,4,0);
+        if(compactTools){controls.addView(barTitle);return;}
         TextView all=action("全部工具","expand","查看"+tab+"全部工具",false,()->toolGrid(c));
-        all.setTextSize(13);barTitle.addView(all);controls.addView(barTitle);gap(controls,4);
+        all.setTextSize(13);pad(all,6,4,6,4);append(barTitle,all,6,0);controls.addView(barTitle);gap(controls,4);
         strip(controls,c);
         switch(tab){
             case "调色" -> {String[] titles=Recipe.ADJUST_NAMES;
@@ -484,16 +491,35 @@ public final class Main extends Activity {
     void layerSettings(){
         if(!hasIdleCanvas())return;
         Editor.Frame frame=ed.current;int version=ed.version;
-        if(frame.stack()==null){toast("请先叠加图片或搜索素材");return;}
-        var layers=frame.stack().layers();
-        String[] entries=new String[layers.size()];
-        for(int i=0;i<entries.length;i++){
-            int index=entries.length-1-i;PhotoLayer l=layers.get(index);
-            entries[i]="图层 "+l.id()+" · "+(i==0?"顶层":"第 "+(index+1)+" 层")+" · "+(l.visible()?"显示":"隐藏")+(l.mask()!=null?" · 有蒙版":"");
+        LinearLayout body=line(true);pad(body,16,6,16,8);
+        AlertDialog d=dialog().setTitle("图片图层").setView(verticalScroll(body)).setNegativeButton("关闭",null).create();
+        var layers=frame.stack()==null?java.util.List.<PhotoLayer>of():frame.stack().layers();
+        if(layers.size()<8){
+            body.addView(action("叠加图片",true,()->{d.dismiss();if(hasIdleCanvas()&&ed.version==version)pick(3);else toast("请重新打开图层");}));gap(body,10);
         }
-        show(dialog().setTitle("图片图层 · 从顶到底")
-            .setItems(entries,(d,i)->editLayer(layers.get(layers.size()-1-i),layers.size()-i,layers.size(),version))
-            .setNegativeButton("关闭",null).create());
+        body.addView(label(layers.isEmpty()?"目前只有底图。叠加图片后，可单独调整位置、透明度和蒙版。":"从顶到底 · 点图层调整属性或编辑蒙版",13,DIM));
+        for(int i=layers.size()-1;i>=0;i--){
+            int position=i+1;PhotoLayer l=layers.get(i);
+            gap(body,8);LinearLayout row=line(false);body.addView(row);
+            ImageView thumb=new ImageView(this);thumb.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            thumb.setBackground(Ui.shape(this,CANVAS,8,LINE));thumb.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            Bitmap source=l.source();float k=Math.min(1f,dp(48)/(float)Math.max(source.getWidth(),source.getHeight()));
+            thumb.setImageBitmap(Bitmap.createScaledBitmap(source,Math.max(1,Math.round(source.getWidth()*k)),Math.max(1,Math.round(source.getHeight()*k)),true));
+            thumb.setAlpha(l.visible()?1f:.45f);row.addView(thumb,new LinearLayout.LayoutParams(dp(48),dp(48)));
+            String name="图层 "+l.id();
+            String details=(l.visible()?Math.round(l.opacity()*100)+"%":"已隐藏")+(l.mask()!=null?" · 蒙版":"");
+            TextView edit=action(name+"\n"+details,false,()->{d.dismiss();editLayer(l,position,layers.size(),version);});
+            pad(edit,4,6,4,6);edit.setTextSize(13);append(row,edit,6,1);
+            TextView toggle=action(l.visible()?"隐藏":"显示",false,()->{
+                if(!hasIdleCanvas())return;
+                d.dismiss();work("正在更新图层…",()->{
+                    if(ed.version!=version)throw new IllegalStateException("画布已改变，请重新打开图层");
+                    ed.apply("layer_configure",args("layer_id",l.id(),"visible",!l.visible()));
+                });
+            });
+            toggle.setContentDescription(toggle.getText()+name);append(row,toggle,6,0);
+        }
+        show(d);
     }
     void editLayer(PhotoLayer l,int position,int count,int version){
         if(!hasIdleCanvas()||ed.version!=version){toast("画布已改变，请重新打开图层");return;}

@@ -275,6 +275,16 @@ public final class AndroidSmoke {
             @Override public java.io.File getCacheDir(){return dir;}
         });
         Bitmap src=Bitmap.createBitmap(80,60,Bitmap.Config.ARGB_8888);src.eraseColor(0xff224466);src.setPixel(0,0,0);
+        check(Editor.historyBudget(128_000_000L)==48_000_000L&&Editor.historyBudget(256_000_000L)==64_000_000L&&Editor.historyBudget(512_000_000L)==110_000_000L);
+        ed.open(src);
+        for(int i=0;i<40;i++)ed.apply("adjust",args("key","brightness","value",1));
+        check(ed.backward==12);Editor.Frame newest=ed.current;
+        for(int i=0;i<12;i++)ed.move(true);
+        check(ed.backward==0&&ed.forward==12);
+        for(int i=0;i<12;i++)ed.move(false);
+        check(ed.current==newest&&ed.forward==0);
+        ed.move(true);ed.apply("filter",args("key","mono"));check(ed.forward==0&&!src.isRecycled());
+        System.out.println("PASS history: budget bounds, 40 edits, 12 undo/redo and branch");
         ed.open(src);ed.apply("adjust",args("key","brightness","value",10));Editor.Frame canvas=ed.current;int version=ed.version;
         Recipe r=canvas.recipe();ed.presets().save("批量测试",r);
         var decoded=new java.util.ArrayList<Bitmap>();var saved=new java.util.ArrayList<Bitmap>();

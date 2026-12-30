@@ -72,15 +72,21 @@ final class Editor {
     void changed(){backward=undo.size();forward=redo.size();version++;}
     boolean hasEdits(){Frame f=current;return f!=null&&(f.image()!=original||backward>0||forward>0);}
     Bitmap image(){Frame f=current;if(f==null)throw new IllegalStateException("请先导入图片");return f.image;}
+    // Reserve headroom for rendering; count only history-exclusive bitmaps against this budget.
+    static long historyBudget(long heap){return Math.min(110_000_000L,Math.max(48_000_000L,heap/4));}
     void push(Frame f){
         undo.addLast(current);redo.clear();current=f;
         long used=0;
         var seen=new java.util.IdentityHashMap<Bitmap,Boolean>();
         seen.put(original,true);f.account(seen);
+        long budget=historyBudget(Runtime.getRuntime().maxMemory());
         var iter=undo.descendingIterator();int n=0;
         while(iter.hasNext()){
             used+=iter.next().account(seen);
-            if(++n>12||used>110_000_000L)iter.remove();
+            // Allow the most recent edit up to the old hard limit. Never skip a step.
+            if(++n>12||used>110_000_000L||(n>1&&used>budget)){
+                iter.remove();while(iter.hasNext()){iter.next();iter.remove();}break;
+            }
         }
         changed();
     }
