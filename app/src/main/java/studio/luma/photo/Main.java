@@ -362,7 +362,7 @@ public final class Main extends Activity {
                 }
             }
             case "滤镜" -> {String[] titles={"自动增强","黑白","高反差","胶片","暖阳","冷调","柔彩","复古"};for(int i=0;i<titles.length;i++){final int j=i;chip(c,titles[i],false,()->slider(titles[j]+" · 强度",0,100,100,true,Editor.FILTER[j]));}}
-            case "变换" -> {chip(c,"裁剪",tool.equals("crop"),()->{tool="crop";stage.crop=new RectF(.12f,.12f,.88f,.88f);pages();refresh();});chip(c,"自由旋转",false,()->new LevelDialog(this).show());chip(c,"左转",false,()->op("rotate",args("degrees",-90)));chip(c,"右转",false,()->op("rotate",args("degrees",90)));chip(c,"水平翻转",false,()->op("flip",args()));chip(c,"垂直翻转",false,()->op("flip",args("vertical",true)));chip(c,"尺寸",false,this::resize);chip(c,"还原",false,()->op("reset",args()));if(tool.equals("crop")){LinearLayout row=scroll(controls);chip(row,"应用裁剪",false,()->{RectF q=stage.crop;if(q==null)return;op("crop",args("x",q.left,"y",q.top,"width",q.width(),"height",q.height()));tool="";stage.crop=null;stage.reset();pages();refresh();});for(String ratio:new String[]{"1:1","4:5","16:9"})chip(row,ratio,false,()->stage.aspect(ratio));}}
+            case "变换" -> {chip(c,"裁剪",tool.equals("crop"),()->{tool="crop";stage.crop=new RectF(.12f,.12f,.88f,.88f);pages();refresh();});chip(c,"自由旋转",false,()->new LevelDialog(this).show());chip(c,"透视矫正",false,()->new PerspectiveDialog(this).show());chip(c,"左转",false,()->op("rotate",args("degrees",-90)));chip(c,"右转",false,()->op("rotate",args("degrees",90)));chip(c,"水平翻转",false,()->op("flip",args()));chip(c,"垂直翻转",false,()->op("flip",args("vertical",true)));chip(c,"尺寸",false,this::resize);chip(c,"还原",false,()->op("reset",args()));if(tool.equals("crop")){LinearLayout row=scroll(controls);chip(row,"应用裁剪",false,()->{RectF q=stage.crop;if(q==null)return;op("crop",args("x",q.left,"y",q.top,"width",q.width(),"height",q.height()));tool="";stage.crop=null;stage.reset();pages();refresh();});for(String ratio:new String[]{"1:1","4:5","16:9"})chip(row,ratio,false,()->stage.aspect(ratio));}}
             case "抠图" -> {chip(c,"一键抠图",false,()->op("cutout",args()));chip(c,"证件照·换底",false,this::portrait);chip(c,"精细抠图",false,this::cutOptions);chip(c,"AI 背景虚化",false,()->op("subject_effect",args("effect","blur")));chip(c,"AI 主体彩色",false,()->op("subject_effect",args("effect","mono")));chip(c,"AI 聚光",false,()->op("subject_effect",args("effect","dim")));chip(c,"擦除边缘",tool.equals("brush")&&brush.equals("erase"),()->brush("erase"));chip(c,"恢复边缘",tool.equals("brush")&&brush.equals("restore"),()->brush("restore"));chip(c,"纯色背景",false,()->color("背景颜色",s->op("background",args("color",s))));chip(c,"图片背景",false,()->pick(2));}
             case "画笔" -> {chip(c,"消除杂物",tool.equals("brush")&&brush.equals("heal"),()->brush("heal"));chip(c,"仿制图章",stamping(),()->brush("stamp"));chip(c,"细线消除",tool.equals("brush")&&brush.equals("line"),()->brush("line"));chip(c,"涂鸦",tool.equals("brush")&&brush.equals("draw"),()->brush("draw"));chip(c,"局部马赛克",tool.equals("brush")&&brush.equals("mosaic"),()->brush("mosaic"));chip(c,"局部擦除",tool.equals("brush")&&brush.equals("erase"),()->brush("erase"));chip(c,"笔色",false,()->color("画笔颜色",s->tint=s));}
             case "添加" -> {chip(c,"搜素材",false,this::searchAssets);chip(c,"图层",false,this::layerSettings);chip(c,"添加文字",tool.equals("text"),this::text);chip(c,"叠加图片",false,()->pick(3));chip(c,"图片背景",false,()->pick(2));chip(c,"纯色背景",false,()->color("背景颜色",s->op("background",args("color",s))));}
@@ -788,12 +788,12 @@ public final class Main extends Activity {
     }
     void text(){input("添加文字","","输入 1–200 字，应用后在画布上点按定位。",s->{
         if(s.isEmpty()||s.length()>200)throw new IllegalArgumentException("请输入 1–200 字");tool="text";stage.caption=s;pages();refresh();});}
-    void applyLevel(int version,double degrees,boolean crop){
-        if(degrees==0||!hasIdleCanvas())return;
-        if(ed.version!=version){toast("画布已更新，请重新校平");return;}
-        work("正在旋转校平…",()->{
-            if(ed.version!=version)throw new IllegalStateException("画布已更新，请重新校平");
-            ed.apply("straighten",args("degrees",degrees,"auto_crop",crop));
+    void applyGeometry(int version,String operation,JSONObject parameters){
+        if(!hasIdleCanvas())return;
+        if(ed.version!=version){toast("画布已更新，请重新调整");return;}
+        work(PreviewController.label(operation)+"…",()->{
+            if(ed.version!=version)throw new IllegalStateException("画布已更新，请重新调整");
+            ed.apply(operation,parameters);
             runOnUiThread(()->{tool="";stage.reset();pages();refresh();});
         });
     }

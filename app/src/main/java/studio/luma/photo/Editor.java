@@ -113,9 +113,13 @@ final class Editor {
                 double degrees=num(a,"degrees",0,-180,180);
                 if(degrees==0)return;
                 LevelFrame frame=new LevelFrame(b.getWidth(),b.getHeight(),degrees,a.optBoolean("auto_crop",true));
-                out=straighten(b,frame);
-                try{if(restore!=null)restore=straighten(restore,frame);}
-                catch(RuntimeException|OutOfMemoryError failure){out.recycle();throw failure;}
+                Matrix matrix=new Matrix();matrix.setValues(frame.matrix);
+                transform(frame.width,frame.height,matrix,frame.crop);return;
+            }
+            case "perspective" -> {
+                Perspective p=Perspective.parse(b.getWidth(),b.getHeight(),a);
+                if(!p.frame.unchanged)transform(p.frame.width,p.frame.height,p.transform,true);
+                return;
             }
             case "rotate" -> {Matrix m=new Matrix();m.setRotate(integer(a,"degrees",90,-270,270));if(integer(a,"degrees",90,-270,270)%90!=0)throw new IllegalArgumentException("支持 90° 的整数倍");out=Bitmap.createBitmap(b,0,0,b.getWidth(),b.getHeight(),m,true);if(restore!=null)restore=Bitmap.createBitmap(restore,0,0,restore.getWidth(),restore.getHeight(),m,true);}
             case "flip" -> {Matrix m=new Matrix();boolean v=a.optBoolean("vertical");m.setScale(v?1:-1,v?-1:1);out=Bitmap.createBitmap(b,0,0,b.getWidth(),b.getHeight(),m,true);if(restore!=null)restore=Bitmap.createBitmap(restore,0,0,restore.getWidth(),restore.getHeight(),m,true);}
@@ -147,17 +151,25 @@ final class Editor {
         }
         push(new Frame(out,current.restore));
     }
-    static Bitmap straighten(Bitmap source,LevelFrame frame){
-        Bitmap out=Bitmap.createBitmap(frame.width,frame.height,Bitmap.Config.ARGB_8888);
+    private void transform(int width,int height,Matrix matrix,boolean crop){
+        Bitmap result=render(image(),width,height,matrix,crop),restore=current.restore;
+        try{if(restore!=null)restore=render(restore,width,height,matrix,crop);}
+        catch(RuntimeException|OutOfMemoryError failure){result.recycle();throw failure;}
+        push(new Frame(result,restore));
+    }
+    static void drawWarp(Canvas canvas,Bitmap source,Matrix matrix){
+        // Only evaluate the selected output rectangle, even if the homography has a pole outside it.
+        BitmapShader shader=new BitmapShader(source,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP);
+        shader.setLocalMatrix(matrix);Paint paint=new Paint(Paint.FILTER_BITMAP_FLAG);paint.setShader(shader);
+        canvas.drawPaint(paint);
+    }
+    private static Bitmap render(Bitmap source,int width,int height,Matrix matrix,boolean crop){
+        Bitmap out=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);
         try{
             out.setDensity(source.getDensity());
-            Canvas canvas=new Canvas(out);Matrix matrix=new Matrix();matrix.setValues(frame.matrix);
-            if(frame.crop){
-                // The crop is inside the source. Clamp the filter footprint at the outermost texels.
-                BitmapShader shader=new BitmapShader(source,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP);
-                shader.setLocalMatrix(matrix);Paint paint=new Paint(Paint.FILTER_BITMAP_FLAG);paint.setShader(shader);
-                canvas.drawPaint(paint);
-            }else canvas.drawBitmap(source,matrix,QUALITY);
+            Canvas canvas=new Canvas(out);
+            if(crop)drawWarp(canvas,source,matrix);
+            else canvas.drawBitmap(source,matrix,QUALITY);
             return out;
         }catch(RuntimeException|OutOfMemoryError failure){out.recycle();throw failure;}
     }

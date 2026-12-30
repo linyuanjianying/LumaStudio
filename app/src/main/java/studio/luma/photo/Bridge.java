@@ -61,6 +61,7 @@ final class Bridge implements McpServer.Handler {
             .put(def("cutout","使用内置模型对当前画布离线去背景，保留透明度。全部修改完成后调用 finish 一次，返回成品并更新映简悬浮窗。",Editor.args("threshold",range("number",.05,.95),"feather",coord)))
             .put(def("background","在当前图像后填充颜色；请先抠图以露出背景。color 采用 #RRGGBB 或 #AARRGGBB。",Editor.args("color",rgb),"color"))
             .put(def("crop","归一化比例裁剪，原点在左上，范围不得超出画布。",Editor.args("x",coord,"y",coord,"width",coord,"height",coord),"x","y","width","height"))
+            .put(def("perspective","拉正斜拍的文档、白板或照片。corners 按左上、右上、右下、左下顺序给 4 个 [x,y]，左上为原点，坐标 0–1。仅保留四边形内画面。ratio 默认 auto 按对边长度估算；可指定 A4 竖横版或正方形。应用会合并图片图层，可撤销。",Editor.args("corners",Editor.args("type","array","minItems",4,"maxItems",4,"items",Editor.args("type","array","minItems",2,"maxItems",2,"items",coord)),"ratio",titles(QuadFrame.RATIOS)),"corners"))
             .put(def("straighten","自由旋转与校平。degrees 为顺时针角度，可用小数，负数逆时针。auto_crop 默认 true，居中裁去旋转产生的空边；false 保留整图，空白透明，超出 4096 单边或 1200 万像素时等比缩小。非零旋转合并图片图层，可撤销。",Editor.args("degrees",range("number",-180,180),"auto_crop",p("boolean")),"degrees"))
             .put(def("rotate","按顺时针旋转，角度为 90 的整数倍。其他角度请用 straighten。",Editor.args("degrees",range("integer",-270,270)),"degrees"))
             .put(def("flip","翻转，默认水平；vertical=true 为垂直。",Editor.args("vertical",p("boolean"))))

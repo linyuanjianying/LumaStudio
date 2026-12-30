@@ -38,8 +38,28 @@ public final class PixelTest implements BrushPixels.Pixels {
         }
         System.out.println("PASS leveling: line direction, wrap, largest centered crop, full bounds, pixel caps and quarter turns");
     }
+    static void perspective(){
+        check(new QuadFrame(901,723,QuadFrame.FULL,"auto").unchanged);
+        float[] rect={.25f,.125f,.75f,.125f,.75f,.875f,.25f,.875f};
+        QuadFrame part=new QuadFrame(480,640,rect,"auto");
+        check(!part.unchanged&&part.width==240&&part.height==480&&rect[0]==.25f);
+        float[] trap={.2f,.1f,.8f,.1f,1,.9f,0,.9f};
+        QuadFrame full=new QuadFrame(1600,1000,trap,"auto");check(full.width==1600&&full.height==862);
+        for(String r:QuadFrame.RATIOS){
+            for(float[] p:new float[][]{trap,QuadFrame.FULL,{0,0,1,.4f,.52f,1,0,.9f}}){
+                QuadFrame f=new QuadFrame(4096,2929,p,r);
+                check(f.width>0&&f.height>0&&f.width<=4096&&f.height<=4096&&f.width*f.height<=12_000_000);
+                if(r.equals("square"))check(f.width==f.height);
+                if(r.startsWith("a4"))check(Math.abs(f.width/(double)f.height-(r.endsWith("portrait")?210d/297:297d/210))<.001);
+            }
+        }
+        for(float[] bad:new float[][]{{0,0},{0,0,1,1,1,0,0,1},{0,0,0,1,1,1,1,0},{0,0,1,0,.3f,.3f,0,1},{0,0,0,0,1,1,0,1},{0,0,Float.NaN,0,1,1,0,1},{0,0,1.1f,0,1,1,0,1}})
+            reject(()->new QuadFrame(320,480,bad,"auto"));
+        reject(()->new QuadFrame(180,320,rect,"bad"));
+        System.out.println("PASS perspective: convex order, invalid points, ratios, bounded dimensions, rectangle and trapezoid");
+    }
     void run(){
-        leveling();
+        perspective();leveling();
         float red=Hsl.center("red");
         check(Hsl.apply(0x80ff0000,red,120,0,0)==0x8000ff00);
         check(Hsl.apply(0xff808080,red,0,100,100)==0xff808080);

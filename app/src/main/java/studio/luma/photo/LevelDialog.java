@@ -49,7 +49,7 @@ final class LevelDialog {
         body.addView(hint);
         dialog=host.dialog().setTitle("自由旋转与校平").setView(host.verticalScroll(body))
             .setNegativeButton("取消",null).setNeutralButton("重置",null)
-            .setPositiveButton("应用",(d,i)->host.applyLevel(version,angle.getProgress()/10d,crop.isChecked())).create();
+            .setPositiveButton("应用",(d,i)->host.applyGeometry(version,"straighten",Editor.args("degrees",angle.getProgress()/10d,"auto_crop",crop.isChecked()))).create();
         host.show(dialog).getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(b->{
             angle.setProgress(0);crop.setChecked(true);grid.setChecked(true);
         });

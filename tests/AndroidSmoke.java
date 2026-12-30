@@ -56,7 +56,12 @@ public final class AndroidSmoke {
         try {
             server.start();
             check(rpc(token,"initialize",args("protocolVersion","2025-03-26")).has("serverInfo"));
-            check(rpc(token,"tools/list",args()).getJSONArray("tools").length()==46);
+            check(rpc(token,"tools/list",args()).getJSONArray("tools").length()==47);
+            JSONObject perspective=Perspective.args(new float[]{.25f,.125f,.75f,.125f,.75f,.875f,.25f,.875f},"auto");
+            check(rpc(token,"tools/call",args("name","perspective","arguments",perspective)).getJSONObject("structuredContent").getString("applied").equals("perspective"));
+            check(editor.image().getWidth()==32&&editor.image().getHeight()==48);
+            rpc(token,"tools/call",args("name","undo","arguments",args()));check(editor.image()==src);
+            System.out.println("PASS loopback HTTP perspective, expected bounds and undo");
             check(rpc(token,"tools/call",args("name","straighten","arguments",args("degrees",-12.5,"auto_crop",false))).getJSONObject("structuredContent").getString("applied").equals("straighten"));
             check(editor.image().getWidth()==77&&editor.image().getHeight()==77&&editor.image().getPixel(0,0)==0);
             rpc(token,"tools/call",args("name","undo","arguments",args()));check(editor.image()==src);
@@ -167,6 +172,51 @@ public final class AndroidSmoke {
         check(editor.version==version&&editor.image()==tiny);
         System.out.println("PASS straighten: inverse pixel map, opaque corners, alpha, exact quarter turns, matte alignment, layers, undo/redo and invalid input");
     }
+    static void perspective(Editor editor,Bridge bridge)throws Exception {
+        Bitmap src=Bitmap.createBitmap(128,96,Bitmap.Config.ARGB_8888);
+        for(int y=0;y<96;y++)for(int x=0;x<128;x++)src.setPixel(x,y,Color.rgb(x*2,y*2,75));
+        editor.open(src);Editor.Frame before=editor.current;int v=editor.version;
+        bridge.call("perspective",Perspective.args(QuadFrame.FULL,"auto"));
+        JSONObject invalid=Perspective.args(QuadFrame.FULL,"auto");
+        for(JSONObject bad:new JSONObject[]{args(),args("corners",new JSONArray("[[0,0],[1,0],[1,1]]")),
+            args("corners",new JSONArray("[[0,0],[1,0],[1,1],[0,0,1]]")),
+            args("corners",new JSONArray("[[0,0],[1,0],[1,1],[-0.01,1]]")),
+            args("corners",new JSONArray("[[0,0],[1,1],[1,0],[0,1]]")),invalid.put("ratio","bad")}){
+            try{bridge.call("perspective",bad);throw new AssertionError();}catch(IllegalArgumentException expected){}
+        }
+        check(editor.current==before&&editor.version==v&&editor.backward==0);
+        JSONObject rect=Perspective.args(new float[]{.25f,.125f,.75f,.125f,.75f,.875f,.25f,.875f},"auto");
+        bridge.call("perspective",rect);Bitmap part=editor.image();check(part.getWidth()==64&&part.getHeight()==72);
+        for(int y=0;y<72;y++)for(int x=0;x<64;x++)check(part.getPixel(x,y)==src.getPixel(32+x,12+y));
+        bridge.call("undo",args());check(editor.current==before);
+        float[] trap={.25f,0,.75f,0,1,1,0,1};
+        for(String ratio:QuadFrame.RATIOS){
+            bridge.call("perspective",Perspective.args(trap,ratio));Bitmap image=editor.image();
+            int w=image.getWidth(),h=image.getHeight();check(editor.backward==1);
+            if(ratio.equals("auto"))check(w==128&&h==101);
+            // Analytic inverse for a trapezoid with a top edge half the bottom width.
+            for(int y=0;y<h;y++)for(int x=0;x<w;x++){
+                double u=(x+.5)/w,t=(y+.5)/h;
+                double sx=(.5+(u-.5)/(2-t))*128-.5,sy=t/(2-t)*96-.5;
+                int pixel=image.getPixel(x,y);check(Color.alpha(pixel)==255&&Color.blue(pixel)==75);
+                check(Math.abs(Color.red(pixel)-2*sx)<2&&Math.abs(Color.green(pixel)-2*sy)<2);
+            }
+            bridge.call("undo",args());check(editor.current==before);bridge.call("redo",args());check(editor.image()==image);
+            bridge.call("undo",args());
+        }
+        JSONArray dot=new JSONArray("[[0.5,0.5]]");
+        bridge.call("refine_mask",args("mode","erase","points",dot,"size",.20,"softness",0));
+        Bitmap overlay=Bitmap.createBitmap(8,8,Bitmap.Config.ARGB_8888);overlay.eraseColor(Color.RED);
+        editor.addLayer(overlay,args("x",.5,"y",.25,"scale",.15));Editor.Frame layers=editor.current;
+        bridge.call("perspective",Perspective.args(trap,"auto"));Bitmap out=editor.image();
+        check(editor.current.stack()==null&&out.getPixel(64,40)==Color.RED);
+        check(out.getPixel(64,67)==0&&Color.alpha(editor.current.restore().getPixel(64,67))==255);
+        java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream();Project.write(editor,bytes);
+        Editor.Frame saved=Project.read(new java.io.ByteArrayInputStream(bytes.toByteArray())).frame();
+        check(saved.image().sameAs(out)&&saved.restore().sameAs(editor.current.restore()));
+        bridge.call("undo",args());check(editor.current==layers&&editor.current.stack()!=null);
+        System.out.println("PASS perspective: exact crop, analytic trapezoid × 4 ratios, alpha, layers, restore, project, errors and undo/redo");
+    }
     static void run(String[] argv)throws Exception {
         if(argv.length==2&&argv[0].equals("--project")){
             try(var input=new java.io.FileInputStream(argv[1])){
@@ -178,7 +228,8 @@ public final class AndroidSmoke {
         if(argv.length==2 && argv[0].equals("--cutout")){cutout(argv[1]);argv=new String[0];}
         Editor editor=new Editor(new ContextWrapper(null){@Override public Context getApplicationContext(){return this;}});
         Bridge bridge=new Bridge((name,a)->{editor.apply(name,a);return args();});
-        check(bridge.tools().length()==46);
+        check(bridge.tools().length()==47);
+        perspective(editor,bridge);
         level(editor,bridge);
         stamp(editor,bridge);
         Bitmap b=Bitmap.createBitmap(200,150,Bitmap.Config.ARGB_8888);b.eraseColor(0xff558877);b.setHasAlpha(false);
@@ -374,6 +425,6 @@ public final class AndroidSmoke {
         check(reopened.current.stack()==null&&reopened.current.restore().sameAs(editor.current.restore())&&reopened.original.sameAs(odd)&&reopened.image().sameAs(editor.image()));
         System.out.println("PASS .luma: pixel roundtrip, odd mask stride, hidden layers, transforms, re-edit, history reset, corruption rollback, restore");
         if(argv.length>0){var hit=editor.commons.search("sunset",3).getJSONObject(0);Bitmap asset=editor.commons.load(hit.getString("asset_id"));editor.addLayer(asset,args());System.out.println("PASS Commons "+asset.getWidth()+" x "+asset.getHeight());}
-        System.out.println("PASS Android Bridge 46 tools, retouch, matte, undo/redo, 9 photo combinations, line validation");
+        System.out.println("PASS Android Bridge 47 tools, retouch, matte, undo/redo, 9 photo combinations, line validation");
     }
 }
