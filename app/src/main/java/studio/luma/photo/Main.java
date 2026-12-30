@@ -156,8 +156,11 @@ public final class Main extends Activity {
     }
     void chip(LinearLayout l,String s,boolean a,Runnable r){TextView t=action(s,false,()->{if(hasIdleCanvas())r.run();});if(a)setSelectedStyle(t,true);append(l,t,l.getChildCount()==0?0:6,0);}
     LinearLayout scroll(LinearLayout parent){
+        LinearLayout l=line(false);strip(parent,l);return l;
+    }
+    HorizontalScrollView strip(LinearLayout parent,LinearLayout l){
         HorizontalScrollView sv=new HorizontalScrollView(this);sv.setHorizontalScrollBarEnabled(true);sv.setScrollbarFadingEnabled(false);sv.setClipToPadding(false);
-        pad(sv,14,0,14,4);LinearLayout l=line(false);sv.addView(l,new FrameLayout.LayoutParams(-2,-2));parent.addView(sv,new LinearLayout.LayoutParams(-1,-2));return l;
+        pad(sv,14,0,14,4);sv.addView(l,new FrameLayout.LayoutParams(-2,-2));parent.addView(sv,new LinearLayout.LayoutParams(-1,-2));return sv;
     }
     ScrollView dock;
     final class Workspace extends LinearLayout {
@@ -329,11 +332,12 @@ public final class Main extends Activity {
             b.setMinHeight(dp(55));setSelectedStyle(b,active);state(b,active?"已选中":"");append(nav,b,i==0?0:2,1);
         }
         controls.removeAllViews();rule(controls);controls.setPadding(0,0,0,dp(4));
-        LinearLayout barTitle=line(false);pad(barTitle,15,7,15,5);
+        LinearLayout barTitle=line(false);pad(barTitle,15,0,14,0);
+        LinearLayout c=line(false);
         barTitle.addView(heading(tab,14),new LinearLayout.LayoutParams(0,-2,1));
-        TextView tip=label("滑动查看更多",12,DIM);tip.setCompoundDrawablesRelativeWithIntrinsicBounds(null,null,Ui.glyph(this,"expand",DIM,14),null);barTitle.addView(tip);controls.addView(barTitle);
-        LinearLayout c=scroll(controls);
-        c.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{View parent=(View)v.getParent();tip.setVisibility(r-l>parent.getWidth()-dp(28)?View.VISIBLE:View.GONE);});
+        TextView all=action("全部工具","expand","查看"+tab+"全部工具",false,()->toolGrid(c));
+        all.setTextSize(13);barTitle.addView(all);controls.addView(barTitle);gap(controls,4);
+        strip(controls,c);
         switch(tab){
             case "调色" -> {String[] titles=Recipe.ADJUST_NAMES;
                 chip(c,"调色预设",false,()->new PresetDialog(this).show());
@@ -378,6 +382,45 @@ public final class Main extends Activity {
             chip(row,"定点仿制",false,this::stampPoint);
         }else if(tool.equals("brush")){LinearLayout row=scroll(controls);if(brush.equals("erase")||brush.equals("restore"))chip(row,"柔边 "+Math.round(softness*100)+"%",false,()->show(dialog().setTitle("边缘过渡").setItems(new String[]{"硬边","轻柔 25%","柔和 45%","柔和 75%","全柔 100%"},(d,k)->{softness=new double[]{0,.25,.45,.75,1}[k];pages();refresh();}).create()));
             for(double i:new double[]{.2,.5,1,1.2,2,4,8,14,24})chip(row,"笔宽 "+(i==(int)i?String.valueOf((int)i):String.valueOf(i))+"%",Math.abs(size-i/100d)<.0001,()->{size=i/100d;pages();refresh();});}
+    }
+    // Use the existing buttons as the single source of action, selection and naming.
+    void toolGrid(LinearLayout tools){
+        if(!hasIdleCanvas())return;
+        int version=ed.version;
+        LinearLayout body=line(true);pad(body,16,4,16,12);
+        AlertDialog d=dialog().setTitle(tab+" · 全部工具").setView(verticalScroll(body)).setNegativeButton("关闭",null).create();
+        var groups=new java.util.LinkedHashMap<String,java.util.List<TextView>>();
+        for(int i=0;i<tools.getChildCount();i++){
+            TextView source=(TextView)tools.getChildAt(i);
+            String group=tab.equals("调色")?switch(source.getText().toString()){
+                case "调色预设","局部调色","RGB 曲线","HSL 分色" -> "预设与精调";
+                case "饱和","色温","色调","自然饱和","色相" -> "色彩";
+                case "锐化","模糊","柔化","清晰度","去雾" -> "细节";
+                case "暗角","颗粒","鼓包与收缩","旋涡","透明前景投影" -> "风格与特效";
+                default -> "光影";
+            }:"";
+            groups.computeIfAbsent(group,k->new java.util.ArrayList<>()).add(source);
+        }
+        var config=getResources().getConfiguration();
+        int cols=config.fontScale>1.45f?1:config.screenWidthDp>=360&&config.fontScale<=1.1f?3:2;
+        groups.forEach((name,list)->{
+            if(!name.isEmpty()){gap(body,12);body.addView(heading(name,14));}
+            for(int i=0;i<list.size();i+=cols){
+                gap(body,6);LinearLayout row=line(false);body.addView(row);
+                for(int j=0;j<cols;j++){
+                    if(i+j>=list.size()){append(row,new Space(this),6,1);continue;}
+                    TextView source=list.get(i+j);
+                    TextView button=action(source.getText().toString(),false,()->{
+                        d.dismiss();
+                        if(!tools.isAttachedToWindow()||version!=ed.version){toast("画布已更新，请重新选工具");return;}
+                        source.performClick();
+                    });
+                    pad(button,4,5,4,5);if(source.isSelected())setSelectedStyle(button,true);
+                    append(row,button,j==0?0:6,1);
+                }
+            }
+        });
+        show(d);
     }
     boolean hasIdleCanvas(){if(stage.comparing){stage.comparing=false;refresh();}if(busy.get()){toast("正在处理图片，请稍候");return false;}return ed.current!=null;}
     void brush(String mode){
@@ -750,12 +793,12 @@ public final class Main extends Activity {
             if(value!=0)op(filter?"filter":"adjust",args("key",key,filter?"strength":"value",value));
         }).create();
         final class Render implements Runnable{
-            int revision;
+            volatile int revision;
             public void run(){int ticket=revision;int v=slider.getProgress()+low;
                 if(!d.isShowing())return;
-                worker.execute(()->{try{
+                worker.execute(()->{if(ticket!=revision)return;try{
                     Bitmap out=v==0?source:filter?Effects.filter(source,key,v):Effects.adjust(source,key,v);
-                    runOnUiThread(()->{if(d.isShowing()&&revision==ticket)image.setImageBitmap(out);});
+                    runOnUiThread(()->{if(d.isShowing()&&revision==ticket){image.setImageBitmap(out);hint.setText("预览为缩略图，应用后才会修改画布。");}else if(out!=source)out.recycle();});
                 }catch(Exception|OutOfMemoryError ignored){runOnUiThread(()->{if(d.isShowing()&&revision==ticket)hint.setText("暂时无法预览。仍可应用到画布。");});}});
             }
         }
@@ -765,7 +808,7 @@ public final class Main extends Activity {
             @Override public void onStartTrackingTouch(SeekBar b){}
             @Override public void onStopTrackingTouch(SeekBar b){}
         });
-        d.setOnDismissListener(v->slider.removeCallbacks(render));show(d);render.run();
+        d.setOnDismissListener(v->{render.revision++;slider.removeCallbacks(render);});show(d);render.run();
     }
     void color(String name,Choose<String> use){
         String[] names={"白","黑","浅蓝","薄荷绿","暖杏","粉"};

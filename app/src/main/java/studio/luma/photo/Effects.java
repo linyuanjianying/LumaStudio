@@ -18,26 +18,29 @@ public final class Effects {
     public static Bitmap adjust(Bitmap src, String key, float value) {
         requireBitmap(src); if (ExtraEffects.supports(key)) {checkPixels(src); range(value,minimum(key),100f,"调节值"); return ExtraEffects.render(src,key,value/100f);} requireAdjustKey(key); range(value, minimum(key), 100f, "调节值"); checkPixels(src);
         final int w = src.getWidth(), h = src.getHeight();
-        final int[] in = pixels(src, w, h), out = new int[in.length];
         if (isSimple(key)) {
             final int[] lut = new int[256];
             if ("brightness".equals(key)) {
                 final float d = value * 2.55f;
                 for (int i = 0; i < 256; i++) lut[i] = clamp(Math.round(i + d));
-                lutRgb(in, out, lut);
             } else if ("contrast".equals(key)) {
                 final float f = (float) Math.pow((100f + value) / 100f, 2.0);
                 for (int i = 0; i < 256; i++) lut[i] = clamp(Math.round((i - 128f) * f + 128f));
-                lutRgb(in, out, lut);
             } else {
                 final float f = (float) Math.pow(2.0, value / 100f);
                 for (int i = 0; i < 256; i++) lut[i] = clamp(Math.round(i * f));
-                lutRgb(in, out, lut);
             }
-        } else {
-            transformAdjust(in, out, key, value / 100f,w,h);
+            return strips(src,(p,offset)->lutRgb(p,p,lut));
         }
-        return make(out, w, h, src);
+        // Neighbourhood effects still need the whole frame for the two box passes.
+        switch(key){
+            case "blur","sharpen","smooth","clarity","dehaze" -> {
+                int[] in=pixels(src,w,h),out=new int[in.length];
+                transformAdjust(in,out,key,value/100f,w,h,0);
+                return make(out,w,h,src);
+            }
+            default -> {return strips(src,(p,offset)->transformAdjust(p,p,key,value/100f,w,h,offset));}
+        }
     }
 
     static Bitmap curve(Bitmap src,String channel,int shadows,int midtones,int highlights) {
@@ -69,10 +72,25 @@ public final class Effects {
     public static Bitmap filter(Bitmap src, String key, float strength) {
         requireBitmap(src); requireFilterKey(key); range(strength, 0f, 100f, "滤镜强度"); checkPixels(src);
         final int w = src.getWidth(), h = src.getHeight();
-        final int[] in = pixels(src, w, h), out = new int[in.length];
         final float s = strength / 100f;
-        if ("auto".equals(key)) auto(in, out, s); else transformFilter(in, out, key, s);
-        return make(out, w, h, src);
+        if(!"auto".equals(key))return strips(src,(p,offset)->transformFilter(p,p,key,s));
+        int[] in=pixels(src,w,h);auto(in,in,s);
+        return make(in,w,h,src);
+    }
+
+    private interface Strip {void apply(int[] pixels,int offset);}
+    private static Bitmap strips(Bitmap src,Strip fn){
+        int w=src.getWidth(),h=src.getHeight(),rows=Math.min(h,Math.max(1,65536/w));
+        int[] data=new int[w*rows];Bitmap out=Editor.blank(src);
+        try{
+            for(int y=0;y<h;y+=rows){
+                int count=Math.min(h-y,rows);
+                // Point operations never consult neighbours. Ignore padding on the last strip.
+                src.getPixels(data,0,w,0,y,w,count);fn.apply(data,y*w);
+                out.setPixels(data,0,w,0,y,w,count);
+            }
+            return out;
+        }catch(RuntimeException|OutOfMemoryError e){out.recycle();throw e;}
     }
 
     public static Bitmap mosaic(Bitmap src, int block) {
@@ -93,7 +111,7 @@ public final class Effects {
         return make(out, w, h, src);
     }
 
-    private static void transformAdjust(int[] in, int[] out, String key, float v,int currentWidth,int currentHeight) {
+    private static void transformAdjust(int[] in, int[] out, String key, float v,int currentWidth,int currentHeight,int offset) {
         boolean spatial=key.equals("blur")||key.equals("smooth")||key.equals("sharpen");
         boolean clarity = key.equals("clarity");
         boolean dehaze = key.equals("dehaze");
@@ -151,12 +169,12 @@ public final class Effects {
                 float f=key.equals("sharpen")?-v*2:key.equals("smooth")?v*1.3f/(1+(dr*dr+dg*dg+db*db)/1800):Math.min(1,v*6);
                 if((q>>>24)>0){r+=dr*f;g+=dg*f;b+=db*f;}
             } else if ("vignette".equals(key)) {
-                final int w = currentWidth, y = i / w, x = i - y * w;
+                final int w = currentWidth, y = (offset+i) / w, x = i % w;
                 final float dx = (x + .5f) / w * 2f - 1f, dy = (y + .5f) / currentHeight * 2f - 1f;
                 final float factor = 1f - v * .72f * Math.min(1f, (float) Math.sqrt(dx * dx + dy * dy));
                 r *= factor; g *= factor; b *= factor;
             } else if ("grain".equals(key)) {
-                final int noise = ((i * 1103515245 + 12345) >>> 16 & 255) - 128;
+                final int noise = (((offset+i) * 1103515245 + 12345) >>> 16 & 255) - 128;
                 final float n = noise * v * .35f; r += n; g += n; b += n;
             }
             out[i] = pack(a, r, g, b);

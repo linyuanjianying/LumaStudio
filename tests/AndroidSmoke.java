@@ -318,7 +318,20 @@ public final class AndroidSmoke {
         }finally{server.close();inbox.close();}
         System.out.println("PASS batch: picker dedupe, pixel effect, shrink only, white matte, failure isolation, cancellation, HTTP receipt and canvas isolation");
     }
+    static void stripCheck()throws Exception {
+        int w=713,h=517;int[] p=new int[w*h];java.util.Random rng=new java.util.Random(47);
+        for(int i=0;i<p.length;i++)p[i]=rng.nextInt();
+        Bitmap src=Bitmap.createBitmap(p,w,h,Bitmap.Config.ARGB_8888);
+        java.security.MessageDigest digest=java.security.MessageDigest.getInstance("SHA-256");
+        java.nio.ByteBuffer bytes=java.nio.ByteBuffer.allocate(p.length*4);
+        for(boolean filter:new boolean[]{true,false})for(String key:filter?Editor.FILTER:Editor.ADJ){
+            Bitmap out=filter?Effects.filter(src,key,83):Effects.adjust(src,key,47);
+            out.getPixels(p,0,w,0,0,w,h);bytes.asIntBuffer().put(p);digest.update(bytes.array());if(out!=src)out.recycle();
+        }
+        System.out.println(java.util.Base64.getEncoder().encodeToString(digest.digest()));
+    }
     static void run(String[] argv)throws Exception {
+        if(argv.length==1&&argv[0].equals("--strips")){stripCheck();return;}
         if(argv.length==2&&argv[0].equals("--batch")){batch(new java.io.File(argv[1]));return;}
         if(argv.length==2&&argv[0].equals("--presets")){presets(new java.io.File(argv[1]));return;}
         if(argv.length==2&&argv[0].equals("--project")){
