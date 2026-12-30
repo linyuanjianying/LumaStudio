@@ -75,15 +75,15 @@ final class Studio {
     }
     static Bitmap patch(Bitmap b,String op,JSONObject a)throws JSONException{
         Rect r=box(b,a);int w=r.width(),h=r.height(),x=r.left,y=r.top;
-        Bitmap out=copy(b);out.setHasAlpha(true);Canvas c=new Canvas(out);
-        Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);p.setBlendMode(BlendMode.SRC);
-        boolean text=op.equals("replace_text");String bg=text?"background":"color";
         if(op.equals("local_adjust")){
+            String key=a.getString("key");float value=(float)num(a,"value",0,-100,100);
             float f=(float)num(a,"feather",.08,0,.5)*Math.min(w,h);
+            if(value==0&&java.util.Arrays.asList(Editor.ADJ).contains(key))return b;
             Bitmap part=Bitmap.createBitmap(b,x,y,w,h);
             try{
-                Bitmap adjusted=Effects.adjust(part,a.getString("key"),(float)num(a,"value",0,-100,100));
+                Bitmap adjusted=Effects.adjust(part,key,value);
                 try{
+                    Bitmap out=copy(b);out.setHasAlpha(true);
                     int[] row=new int[w],old=new int[w];
                     for(int j=0;j<h;j++){
                         adjusted.getPixels(row,0,w,0,j,w,1);
@@ -91,9 +91,14 @@ final class Studio {
                             for(int i=0;i<w;i++){float d=Math.min(Math.min(i,w-1-i),Math.min(j,h-1-j))+.5f;if(d<f)row[i]=blend(old[i],row[i],d/f);}}
                         out.setPixels(row,0,w,x,y+j,w,1);
                     }
-                }finally{adjusted.recycle();}
+                    return out;
+                }finally{if(adjusted!=part)adjusted.recycle();}
             }finally{if(part!=b)part.recycle();}
-        }else if(a.has("sx")||a.has("sy")){
+        }
+        Bitmap out=copy(b);out.setHasAlpha(true);Canvas c=new Canvas(out);
+        Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);p.setBlendMode(BlendMode.SRC);
+        boolean text=op.equals("replace_text");String bg=text?"background":"color";
+        if(a.has("sx")||a.has("sy")){
             check(a.has("sx")&&a.has("sy")&&!a.has(bg),"仿制需同时指定sx,sy且不能带颜色");
             int l=(int)Math.round(num(a,"sx",0,0,1)*b.getWidth()),t=(int)Math.round(num(a,"sy",0,0,1)*b.getHeight());
             check(l+w<=b.getWidth()&&t+h<=b.getHeight(),"仿制源超出画布");

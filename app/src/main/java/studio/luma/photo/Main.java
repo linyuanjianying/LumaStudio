@@ -116,6 +116,7 @@ public final class Main extends Activity {
     @Override protected void onStart(){super.onStart();session.observers.add(monitor);session.preview.editorVisible(true);sync();}
     @Override protected void onStop(){session.observers.remove(monitor);if(demo!=null)demo.hide();session.preview.editorVisible(false);super.onStop();}
     void sync(){
+        if(tool.equals("selection")&&stage.selectionVersion!=ed.version){tool="";stage.crop=null;pages();}
         // A new original may arrive from the shared session while this Activity is already visible.
         if(ed.current!=null&&ed.original!=null&&canvasSource!=ed.original)newCanvas();
         else refresh();
@@ -258,7 +259,7 @@ public final class Main extends Activity {
             meta.setText(String.format(java.util.Locale.ROOT,"%d × %d",b.getWidth(),b.getHeight()));
             String hint=running?switch(session.phase){case "segmenting" -> "正在离线识别主体…";case "saving" -> "正在保存…";
                 case "previewing" -> "正在生成预览…";case "editing" -> PreviewController.label(session.operation)+"…";default -> session.phase;}
-                :stage.comparing?"原图 · 再点对比键可返回编辑图":switch(tool){case "crop" -> "拖出裁剪框，或选择一个比例";case "text" -> "点按画布，放置文字";case "brush" -> switch(brush){case "line" -> "从细线一端拖到另一端，松手修补";case "heal" -> "涂满杂物并略超边缘，松手修补";case "erase","restore" -> (brush.equals("erase")?"擦除":"恢复")+" · 柔边 "+Math.round(softness*100)+"%";default -> "在需要修饰的位置涂画";};default -> "双指缩放 · 放大后拖动查看";};
+                :stage.comparing?"原图 · 再点对比键可返回编辑图":switch(tool){case "crop" -> "拖出裁剪框，或选择一个比例";case "selection" -> "拖出选区，或使用快捷范围，再点预览调节";case "text" -> "点按画布，放置文字";case "brush" -> switch(brush){case "line" -> "从细线一端拖到另一端，松手修补";case "heal" -> "涂满杂物并略超边缘，松手修补";case "erase","restore" -> (brush.equals("erase")?"擦除":"恢复")+" · 柔边 "+Math.round(softness*100)+"%";default -> "在需要修饰的位置涂画";};default -> "双指缩放 · 放大后拖动查看";};
             if(!android.text.TextUtils.equals(status.getText(),hint))status.setText(hint);
             status.setTextColor(running||stage.comparing?MINT:DIM);
         }
@@ -295,6 +296,16 @@ public final class Main extends Activity {
             case "调色" -> {String[] titles={"亮度","对比","饱和","色温","色调","高光","阴影","曝光","锐化","模糊","柔化","暗角","颗粒","色相","色阶","中间调","鼓包与收缩","旋涡","透明前景投影","白色色阶","黑色色阶","清晰度","去雾","自然饱和"};
                 chip(c,"RGB 曲线",false,this::curve);
                 chip(c,"HSL 分色",false,this::hsl);
+                chip(c,"局部调色",tool.equals("selection"),()->{
+                    tool="selection";stage.selectionVersion=ed.version;stage.crop=new RectF(.25f,.25f,.75f,.75f);
+                    pages();refresh();
+                });
+                if(tool.equals("selection")){
+                    LinearLayout row=scroll(controls);
+                    chip(row,"预览调节",false,this::localAdjust);
+                    chip(row,"快捷范围",false,this::selectionPresets);
+                    chip(row,"退出选区",false,()->{tool="";stage.crop=null;pages();refresh();});
+                }
                 for(int i=0;i<titles.length;i++) {
                     String title=titles[i], key=Editor.ADJ[i];
                     int low=Effects.minimum(key);
@@ -400,20 +411,51 @@ public final class Main extends Activity {
         l.addView(heading(title,15));if(description!=null){gap(l,4);TextView desc=label(description,13,DIM);desc.setLineSpacing(0,1.22f);l.addView(desc);}return l;
     }
     ScrollView verticalScroll(View content){ScrollView s=new ScrollView(this);s.setFillViewport(false);s.addView(content);return s;}
-    interface ColorPreview { Bitmap render(Bitmap source,String channel,int[] values); }
+    void selectionPresets(){
+        show(dialog().setTitle("快捷范围").setItems(new String[]{"中央","上半部","下半部","左半部","右半部"},(d,pos)->{
+            if(!tool.equals("selection")||stage.selectionVersion!=ed.version)return;
+            stage.crop=switch(pos){
+                case 1 -> new RectF(0,0,1,.5f);case 2 -> new RectF(0,.5f,1,1);
+                case 3 -> new RectF(0,0,.5f,1);case 4 -> new RectF(.5f,0,1,1);
+                default -> new RectF(.25f,.25f,.75f,.75f);
+            };stage.invalidate();
+        }).create());
+    }
+    void localAdjust(){
+        if(stage.crop==null||stage.selectionVersion!=ed.version)return;
+        RectF q=new RectF(stage.crop);
+        colorControls("局部调色","local_adjust",new String[]{"亮度","曝光","对比","饱和","色温"},
+            new String[]{"brightness","exposure","contrast","saturation","temperature"},
+            new String[]{"强度","羽化（%）"},new int[]{-100,0},new int[]{100,50},new int[]{0,8},
+            "调节项目","只修改框内像素。羽化让效果向选区边缘逐渐减弱。",
+            (key,v)->args("key",key,"value",v[0],"feather",v[1]/100d,"x",q.left,"y",q.top,
+                "width",(double)q.right-q.left,"height",(double)q.bottom-q.top),
+            (b,c,v,a)->Studio.patch(b,"local_adjust",a));
+    }
+    interface ColorPreview { Bitmap render(Bitmap source,String channel,int[] values,JSONObject a)throws JSONException; }
     void curve(){
         colorControls("RGB 曲线","curve",new String[]{"RGB 全通道","红色通道","绿色通道","蓝色通道"},
             new String[]{"rgb","red","green","blue"},new String[]{"暗部","中间调","亮部"},
             new String[]{"shadows","midtones","highlights"},new int[]{0,0,0},new int[]{255,255,255},new int[]{64,128,192},
-            (b,c,v)->Effects.curve(b,c,v[0],v[1],v[2]));
+            (b,c,v,a)->Effects.curve(b,c,v[0],v[1],v[2]));
     }
     void hsl(){
         colorControls("HSL 分色","hsl",new String[]{"红色","黄色","绿色","青色","蓝色","洋红"},
             Hsl.BANDS,new String[]{"色相","饱和","明度"},new String[]{"hue","saturation","lightness"},
-            new int[]{-180,-100,-100},new int[]{180,100,100},new int[]{0,0,0},(b,c,v)->Effects.hsl(b,c,v[0],v[1],v[2]));
+            new int[]{-180,-100,-100},new int[]{180,100,100},new int[]{0,0,0},(b,c,v,a)->Effects.hsl(b,c,v[0],v[1],v[2]));
     }
     void colorControls(String title,String operation,String[] names,String[] channels,String[] labels,
             String[] keys,int[] min,int[] max,int[] initial,ColorPreview effect){
+        colorControls(title,operation,names,channels,labels,min,max,initial,"调节通道",
+            "同一组数值会预览到所选通道，点应用后才会修改画布。",(channel,v)->{
+                JSONObject a=args("channel",channel);
+                try{for(int i=0;i<v.length;i++)a.put(keys[i],v[i]);}catch(JSONException e){throw new IllegalStateException(e);}
+                return a;
+            },effect);
+    }
+    void colorControls(String title,String operation,String[] names,String[] channels,String[] labels,
+            int[] min,int[] max,int[] initial,String pickerLabel,String help,
+            java.util.function.BiFunction<String,int[],JSONObject> params,ColorPreview effect){
         if(!hasIdleCanvas())return;
         Bitmap full=ed.image();int version=ed.version;
         float k=Math.min(1f,360f/Math.max(full.getWidth(),full.getHeight()));
@@ -422,13 +464,13 @@ public final class Main extends Activity {
         ImageView preview=new ImageView(this);preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
         preview.setContentDescription("效果预览");preview.setBackground(Ui.shape(this,CANVAS,10,LINE));
         preview.setImageBitmap(source);body.addView(preview,new LinearLayout.LayoutParams(-1,dp(136)));
-        Spinner picker=new Spinner(this);picker.setContentDescription("调节通道");
+        Spinner picker=new Spinner(this);picker.setContentDescription(pickerLabel);
         ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,names);
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);picker.setAdapter(adapter);
         body.addView(picker,new LinearLayout.LayoutParams(-1,dp(TOUCH)));
-        final SeekBar[] sliders=new SeekBar[keys.length];
-        final TextView[] readings=new TextView[keys.length];
-        for(int i=0;i<keys.length;i++){
+        final SeekBar[] sliders=new SeekBar[labels.length];
+        final TextView[] readings=new TextView[labels.length];
+        for(int i=0;i<labels.length;i++){
             SeekBar bar=sliders[i]=new SeekBar(this);bar.setId(View.generateViewId());bar.setMax(max[i]-min[i]);
             bar.setProgress(initial[i]-min[i]);bar.setKeyProgressIncrement(1);
             bar.setProgressTintList(ColorStateList.valueOf(MINT));bar.setThumbTintList(ColorStateList.valueOf(MINT));
@@ -436,17 +478,20 @@ public final class Main extends Activity {
             TextView caption=readings[i]=label(labels[i]+" · "+initial[i],13,DIM);caption.setLabelFor(bar.getId());
             body.addView(caption);body.addView(bar,new LinearLayout.LayoutParams(-1,dp(TOUCH)));
         }
-        TextView hint=label("同一组数值会预览到所选通道，点应用后才会修改画布。",13,DIM);body.addView(hint);
+        TextView hint=label(help,13,DIM);body.addView(hint);
         final java.util.function.Supplier<int[]> read=()->{
-            int[] v=new int[keys.length];for(int i=0;i<v.length;i++)v[i]=sliders[i].getProgress()+min[i];return v;
+            int[] v=new int[labels.length];for(int i=0;i<v.length;i++)v[i]=sliders[i].getProgress()+min[i];return v;
         };
         AlertDialog d=dialog().setTitle(title).setView(verticalScroll(body)).setNegativeButton("取消",null)
             .setNeutralButton("重置",null).setPositiveButton("应用",(dialog,which)->{
                 if(ed.version!=version){toast("画布已更新，请重新调节");return;}
                 int[] v=read.get();if(java.util.Arrays.equals(v,initial))return;
-                JSONObject a=args("channel",channels[picker.getSelectedItemPosition()]);
-                try{for(int i=0;i<v.length;i++)a.put(keys[i],v[i]);}catch(JSONException e){throw new IllegalStateException(e);}
-                op(operation,a);
+                int chosen=picker.getSelectedItemPosition();if(chosen<0)return;
+                JSONObject a=params.apply(channels[chosen],v);
+                work(PreviewController.label(operation)+"…",()->{
+                    if(ed.version!=version)throw new IllegalStateException("画布已更新，请重新调节");
+                    ed.apply(operation,a);
+                });
             }).create();
         final class Render implements Runnable {
             volatile int revision;
@@ -456,15 +501,15 @@ public final class Main extends Activity {
                 worker.execute(()->{
                     if(ticket!=revision)return;
                     try{
-                        Bitmap b=effect.render(source,channel,v);
-                        runOnUiThread(()->{if(d.isShowing()&&ticket==revision){preview.setImageBitmap(b);hint.setText("同一组数值会预览到所选通道，点应用后才会修改画布。");}else if(b!=source)b.recycle();});
+                        Bitmap b=effect.render(source,channel,v,params.apply(channel,v));
+                        runOnUiThread(()->{if(d.isShowing()&&ticket==revision){preview.setImageBitmap(b);hint.setText(help);}else if(b!=source)b.recycle();});
                     }catch(Exception|OutOfMemoryError ignored){runOnUiThread(()->{if(d.isShowing()&&ticket==revision)hint.setText("暂时无法预览。仍可应用到画布。");});}
                 });
             }
             void queue(){revision++;body.removeCallbacks(this);body.postDelayed(this,100);}
         }
         Render render=new Render();
-        for(int i=0;i<keys.length;i++){
+        for(int i=0;i<labels.length;i++){
             int j=i;
             sliders[i].setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
                 public void onProgressChanged(SeekBar b,int p,boolean user){int v=p+min[j];readings[j].setText(labels[j]+" · "+v);state(b,""+v);render.queue();}
@@ -472,7 +517,7 @@ public final class Main extends Activity {
                 public void onStopTrackingTouch(SeekBar b){}
             });
         }
-        Runnable reset=()->{for(int i=0;i<keys.length;i++)sliders[i].setProgress(initial[i]-min[i]);};
+        Runnable reset=()->{for(int i=0;i<labels.length;i++)sliders[i].setProgress(initial[i]-min[i]);};
         picker.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
             public void onItemSelected(AdapterView<?> p,View v,int pos,long id){render.queue();}
             public void onNothingSelected(AdapterView<?> p){}
@@ -610,7 +655,7 @@ public final class Main extends Activity {
     void startMcp(){session.starting=true;showMcpWhenStarted=true;refresh();McpForeground.start(this);}
     final class Stage extends View {
         final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG); final RectF imageRect=new RectF();
-        boolean comparing, pinching; RectF crop; JSONArray pending; String caption; Path trail; float sx,sy,ox,oy,z=1,dx,dy; int lastW,lastH; final ScaleGestureDetector pinch;
+        boolean comparing, pinching; RectF crop; JSONArray pending; String caption; Path trail; float sx,sy,ox,oy,z=1,dx,dy; int lastW,lastH,selectionVersion; final ScaleGestureDetector pinch;
         Stage(){super(Main.this);setContentDescription("照片画布");pinch=new ScaleGestureDetector(Main.this,new ScaleGestureDetector.SimpleOnScaleGestureListener(){@Override public boolean onScale(ScaleGestureDetector d){z=Math.max(1,Math.min(5,z*d.getScaleFactor()));if(z==1){dx=0;dy=0;}invalidate();return true;}});}
         void fit(){z=1;dx=dy=0;invalidate();}
         void reset(){comparing=false;pinching=false;crop=null;pending=null;trail=null;caption=null;imageRect.setEmpty();lastW=lastH=0;fit();}
@@ -622,12 +667,16 @@ public final class Main extends Activity {
             for(int j=startY;j<ny;j++)for(int i=startX;i<nx;i++){p.setColor((i+j)%2==0?0xff48504f:0xff323938);float x=px+i*tile,y=py+j*tile;c.drawRect(x,y,x+tile,y+tile,p);}
             p.setColor(Color.WHITE);c.drawBitmap(b,null,imageRect,p);
             if(!comparing&&trail!=null&&tool.equals("brush")){p.setStrokeWidth((float)size*Math.min(imageRect.width(),imageRect.height()));p.setStyle(Paint.Style.STROKE);p.setStrokeCap(Paint.Cap.ROUND);p.setStrokeJoin(Paint.Join.ROUND);p.setColor(brush.equals("draw")?Color.parseColor(tint):0xaa9bf5ce);c.drawPath(trail,p);p.setStyle(Paint.Style.FILL);}
-            if(!comparing&&crop!=null&&tool.equals("crop")){float l=px+crop.left*imageRect.width(),r=px+crop.right*imageRect.width(),t=py+crop.top*imageRect.height(),bt=py+crop.bottom*imageRect.height();p.setColor(0x99101314);c.drawRect(px,py,imageRect.right,t,p);c.drawRect(px,bt,imageRect.right,imageRect.bottom,p);c.drawRect(px,t,l,bt,p);c.drawRect(r,t,imageRect.right,bt,p);p.setColor(MINT);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(1));c.drawRect(l,t,r,bt,p);p.setColor(0x99ffffff);for(int i=1;i<3;i++){float x=l+(r-l)*i/3,y=t+(bt-t)*i/3;c.drawLine(x,t,x,bt,p);c.drawLine(l,y,r,y,p);}p.setStyle(Paint.Style.FILL);}
+            if(!comparing&&crop!=null&&(tool.equals("crop")||tool.equals("selection"))){float l=px+crop.left*imageRect.width(),r=px+crop.right*imageRect.width(),t=py+crop.top*imageRect.height(),bt=py+crop.bottom*imageRect.height();p.setColor(0x99101314);c.drawRect(px,py,imageRect.right,t,p);c.drawRect(px,bt,imageRect.right,imageRect.bottom,p);c.drawRect(px,t,l,bt,p);c.drawRect(r,t,imageRect.right,bt,p);p.setColor(MINT);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(1));c.drawRect(l,t,r,bt,p);p.setColor(0x99ffffff);if(tool.equals("crop"))for(int i=1;i<3;i++){float x=l+(r-l)*i/3,y=t+(bt-t)*i/3;c.drawLine(x,t,x,bt,p);c.drawLine(l,y,r,y,p);}p.setStyle(Paint.Style.FILL);}
             p.setColor(0x26ffffff);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(1));
             c.drawRect(imageRect.left+.5f,imageRect.top+.5f,imageRect.right-.5f,imageRect.bottom-.5f,p);p.setStyle(Paint.Style.FILL);
             c.restore();
         }
         void aspect(String ratio){Bitmap b=ed.image();String[] parts=ratio.split(":");float k=Float.parseFloat(parts[0])/Float.parseFloat(parts[1])*b.getHeight()/b.getWidth();float w=Math.min(.98f,.98f*k),h=w/k;crop=new RectF((1-w)/2,(1-h)/2,(1+w)/2,(1+h)/2);invalidate();}
+        void dragBox(float u,float v){
+            if(Math.abs(u-sx)>.02&&Math.abs(v-sy)>.02)
+                crop=new RectF(Math.min(u,sx),Math.min(v,sy),Math.max(u,sx),Math.max(v,sy));
+        }
         void addPoint(float u,float v){
             if(brush.equals("line")){
                 pending=new JSONArray().put(new JSONArray(java.util.Arrays.asList(sx,sy)));
@@ -649,8 +698,8 @@ public final class Main extends Activity {
             pinch.onTouchEvent(e);if(e.getPointerCount()>1){pinching=true;pending=null;trail=null;invalidate();return true;}if(pinching){if(a==1||a==3)pinching=false;return true;}
             if(imageRect.isEmpty())return false;float u=Math.max(0,Math.min(1,(x-imageRect.left)/imageRect.width())),v=Math.max(0,Math.min(1,(y-imageRect.top)/imageRect.height()));
             if(a==0){if(!imageRect.contains(x,y))return false;sx=u;sy=v;ox=x;oy=y;brushVersion=ed.version;if(tool.equals("brush")){pending=new JSONArray().put(new JSONArray(java.util.Arrays.asList(u,v)));trail=new Path();trail.moveTo(x,y);trail.lineTo(x+.01f,y);}}
-            else if(a==2){if(brushVersion!=ed.version){pending=null;trail=null;return true;}if(tool.equals("brush")&&pending!=null&&pending.length()<2048){addPoint(u,v);}else if(tool.equals("crop")&&Math.abs(u-sx)>.02&&Math.abs(v-sy)>.02){crop=new RectF(Math.min(u,sx),Math.min(v,sy),Math.max(u,sx),Math.max(v,sy));}else if(tool.isEmpty()&&z>1){dx+=x-ox;dy+=y-oy;dx=Math.max(-imageRect.width()/2,Math.min(imageRect.width()/2,dx));dy=Math.max(-imageRect.height()/2,Math.min(imageRect.height()/2,dy));}ox=x;oy=y;}
-            else if(a==1){if(brushVersion==ed.version&&tool.equals("brush")&&pending!=null)commitPen(u,v);else if(brushVersion==ed.version&&tool.equals("text")&&caption!=null){String s=caption;caption=null;tool="";pages();op("text",args("text",s,"x",u,"y",v));}pending=null;trail=null;performClick();}else if(a==3){pending=null;trail=null;}
+            else if(a==2){if(brushVersion!=ed.version){pending=null;trail=null;return true;}if(tool.equals("brush")&&pending!=null&&pending.length()<2048){addPoint(u,v);}else if(tool.equals("crop")||tool.equals("selection")){dragBox(u,v);}else if(tool.isEmpty()&&z>1){dx+=x-ox;dy+=y-oy;dx=Math.max(-imageRect.width()/2,Math.min(imageRect.width()/2,dx));dy=Math.max(-imageRect.height()/2,Math.min(imageRect.height()/2,dy));}ox=x;oy=y;}
+            else if(a==1){if(brushVersion==ed.version&&tool.equals("selection"))dragBox(u,v);if(brushVersion==ed.version&&tool.equals("brush")&&pending!=null)commitPen(u,v);else if(brushVersion==ed.version&&tool.equals("text")&&caption!=null){String s=caption;caption=null;tool="";pages();op("text",args("text",s,"x",u,"y",v));}pending=null;trail=null;performClick();}else if(a==3){pending=null;trail=null;}
             invalidate();return true;
         }
         @Override public boolean performClick(){super.performClick();return true;}

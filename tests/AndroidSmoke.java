@@ -34,7 +34,43 @@ public final class AndroidSmoke {
             System.out.println("PASS offline cutout "+w+"x"+h+" clear="+clear+" opaque="+opaque+" partial="+(w*h-clear-opaque));
         }
     }
+    static JSONObject rpc(String token,String method,JSONObject params)throws Exception {
+        var conn=(java.net.HttpURLConnection)new java.net.URL(Bridge.URL).openConnection(java.net.Proxy.NO_PROXY);
+        try {
+            conn.setConnectTimeout(2000);conn.setReadTimeout(5000);conn.setRequestMethod("POST");conn.setDoOutput(true);
+            conn.setRequestProperty("Authorization","Bearer "+token);
+            conn.setRequestProperty("Content-Type","application/json");
+            try(var stream=conn.getOutputStream()){
+                stream.write(args("jsonrpc","2.0","id",1,"method",method,"params",params).toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+            check(conn.getResponseCode()==200);
+            try(var in=conn.getInputStream()){return new JSONObject(new String(in.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8)).getJSONObject("result");}
+        } finally {conn.disconnect();}
+    }
+    static void http()throws Exception {
+        Editor editor=new Editor(new ContextWrapper(null){@Override public Context getApplicationContext(){return this;}});
+        Bitmap src=Bitmap.createBitmap(64,64,Bitmap.Config.ARGB_8888);src.eraseColor(0xff303030);editor.open(src);
+        Bridge bridge=new Bridge((name,a)->{editor.apply(name,a);return Bridge.text(args("applied",name));});
+        String token=java.util.UUID.randomUUID().toString();
+        var server=new McpServer(token,bridge);
+        try {
+            server.start();
+            check(rpc(token,"initialize",args("protocolVersion","2025-03-26")).has("serverInfo"));
+            check(rpc(token,"tools/list",args()).getJSONArray("tools").length()==40);
+            for(String name:new String[]{"curve","hsl","local_adjust"}){
+                JSONObject a=switch(name){
+                    case "curve" -> args("midtones",180);
+                    case "hsl" -> args("channel","red","hue",10);
+                    default -> args("x",.25,"y",.25,"width",.5,"height",.5,"key","brightness","value",40,"feather",.25);
+                };
+                check(rpc(token,"tools/call",args("name",name,"arguments",a)).getJSONObject("structuredContent").getString("applied").equals(name));
+            }
+            check(Color.red(editor.image().getPixel(32,32))>Color.red(editor.image().getPixel(16,32)));
+        }finally{server.close();}
+        System.out.println("PASS loopback MCP HTTP initialize, tools/list, curve, hsl, local_adjust");
+    }
     public static void main(String[] argv)throws Exception {
+        if(argv.length==1&&argv[0].equals("--http")){http();return;}
         if(argv.length==2 && argv[0].equals("--cutout")){cutout(argv[1]);argv=new String[0];}
         Editor editor=new Editor(new ContextWrapper(null){@Override public Context getApplicationContext(){return this;}});
         Bridge bridge=new Bridge((name,a)->{editor.apply(name,a);return args();});
@@ -87,6 +123,21 @@ public final class AndroidSmoke {
             check(editor.image().getPixel(0,0)==chart.getPixel(0,0));
             bridge.call("undo",args());
         }
+        Bitmap flat=Bitmap.createBitmap(64,64,Bitmap.Config.ARGB_8888);
+        flat.eraseColor(0x80646464);editor.open(flat);
+        JSONObject patch=args("x",.25,"y",.25,"width",.5,"height",.5,"key","brightness","value",0,"feather",.25);
+        bridge.call("local_adjust",patch);check(editor.image()==flat&&editor.backward==0);
+        patch.put("value",40);bridge.call("local_adjust",patch);
+        Bitmap feathered=editor.image();
+        for(int y=0;y<64;y++)for(int x=0;x<64;x++){
+            if(x<16||x>=48||y<16||y>=48)check(feathered.getPixel(x,y)==flat.getPixel(x,y));
+            check(Color.alpha(feathered.getPixel(x,y))==128);
+        }
+        int edge=Color.red(feathered.getPixel(16,32)),middle=Color.red(feathered.getPixel(32,32));
+        check(edge>Color.red(flat.getPixel(16,32))&&edge<middle);
+        bridge.call("undo",args());check(editor.image()==flat&&editor.backward==0);
+        bridge.call("redo",args());check(editor.image()==feathered);
+        System.out.println("PASS rectangle feather, exact outside pixels, alpha, no-op and undo/redo");
         System.out.println("PASS five adjustments: signed/zero, alpha, selection, undo");
         editor.open(b);
         bridge.call("retouch",args("mode","line","points",new JSONArray("[[0.5,0],[0.5,1]]"),"size",.03));
