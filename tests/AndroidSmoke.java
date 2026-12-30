@@ -81,6 +81,12 @@ public final class AndroidSmoke {
         try{run(argv);}catch(Throwable e){e.printStackTrace(System.err);System.exit(1);}
     }
     static void run(String[] argv)throws Exception {
+        if(argv.length==2&&argv[0].equals("--project")){
+            try(var input=new java.io.FileInputStream(argv[1])){
+                var image=Project.read(input).frame().image();
+                System.out.println("PASS saved document "+image.getWidth()+"x"+image.getHeight());return;
+            }
+        }
         if(argv.length==1&&argv[0].equals("--http")){http();return;}
         if(argv.length==2 && argv[0].equals("--cutout")){cutout(argv[1]);argv=new String[0];}
         Editor editor=new Editor(new ContextWrapper(null){@Override public Context getApplicationContext(){return this;}});
@@ -254,6 +260,30 @@ public final class AndroidSmoke {
         check(editor.image().getPixel(32,32)==Color.GREEN&&editor.image().getPixel(8,8)==multiplied);
         System.out.println("PASS non-destructive layer mask: alpha, feather, restore, clear, transform, multiply, undo and redo");
         System.out.println("PASS layer editing");
+        Bitmap odd=Bitmap.createBitmap(37,43,Bitmap.Config.ARGB_8888);odd.eraseColor(0x957433a2);
+        editor.addLayer(odd,args("x",.31,"rotation",37,"scale",.83,"opacity",.61,"blend","screen"));
+        int oddId=editor.current.layer().id();bridge.call("layer_mask",mask.put("layer_id",oddId));
+        editor.addLayer(blue,args("visible",false));int last=editor.current.layer().id();
+        String info=editor.current.stack().info().toString();Bitmap before=editor.image();
+        var saved=new java.io.ByteArrayOutputStream();Project.write(editor,saved);
+        Editor reopened=new Editor(editor.ctx);byte[] file=saved.toByteArray();
+        reopened.openProject(new java.io.ByteArrayInputStream(file));
+        check(reopened.image().sameAs(before)&&reopened.current.stack().info().toString().equals(info));
+        check(reopened.original.sameAs(green)&&reopened.backward==0&&reopened.forward==0);
+        reopened.apply("layer_mask",args("layer_id",oddId,"mode","clear"));check(!reopened.image().sameAs(before));
+        reopened.apply("undo",args());check(reopened.image().sameAs(before));
+        reopened.addLayer(blue,args());check(reopened.current.layer().id()>last);
+        Editor.Frame keep=reopened.current;int stamp=reopened.version;
+        for(int length:new int[]{0,8,file.length-5,file.length}){
+            byte[] broken=java.util.Arrays.copyOf(file,length);if(length==file.length)broken[length-8]^=1;
+            try{reopened.openProject(new java.io.ByteArrayInputStream(broken));throw new AssertionError();}catch(java.io.IOException expected){}
+            check(reopened.current==keep&&reopened.version==stamp);
+        }
+        editor.open(odd);editor.apply("adjust",args("key","brightness","value",15));
+        editor.apply("stroke",args("mode","erase","points",new JSONArray("[[0.5,0.5]]"),"size",.2));
+        saved.reset();Project.write(editor,saved);reopened.openProject(new java.io.ByteArrayInputStream(saved.toByteArray()));
+        check(reopened.current.stack()==null&&reopened.current.restore().sameAs(editor.current.restore())&&reopened.original.sameAs(odd)&&reopened.image().sameAs(editor.image()));
+        System.out.println("PASS .luma: pixel roundtrip, odd mask stride, hidden layers, transforms, re-edit, history reset, corruption rollback, restore");
         if(argv.length>0){var hit=editor.commons.search("sunset",3).getJSONObject(0);Bitmap asset=editor.commons.load(hit.getString("asset_id"));editor.addLayer(asset,args());System.out.println("PASS Commons "+asset.getWidth()+" x "+asset.getHeight());}
         System.out.println("PASS Android Bridge 44 tools, retouch, matte, undo/redo, 9 photo combinations, line validation");
     }

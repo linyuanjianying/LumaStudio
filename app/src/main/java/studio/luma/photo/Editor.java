@@ -51,6 +51,11 @@ final class Editor {
     }
     private record SizeProxy(int w,int h){}
     void open(Bitmap b){original=b;current=new Frame(b,null);undo.clear();redo.clear();changed();}
+    void openProject(InputStream input)throws IOException{
+        Project.Loaded project=Project.read(input);
+        original=project.original();current=project.frame();nextLayerId=Math.max(nextLayerId,project.nextId());
+        undo.clear();redo.clear();changed();
+    }
     void changed(){backward=undo.size();forward=redo.size();version++;}
     boolean hasEdits(){Frame f=current;return f!=null&&(f.image()!=original||backward>0||forward>0);}
     Bitmap image(){Frame f=current;if(f==null)throw new IllegalStateException("请先导入图片");return f.image;}

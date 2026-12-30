@@ -180,7 +180,7 @@ public final class Main extends Activity {
         LinearLayout top=line(false);pad(top,14,6,14,6);
         ImageView icon=new ImageView(this);icon.setImageResource(R.drawable.ic_launcher);icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);top.addView(icon,new LinearLayout.LayoutParams(dp(36),dp(36)));
         brand=line(true);pad(brand,9,0,2,0);brand.addView(heading("映简",19));brand.addView(eyebrow("LUMA STUDIO"));top.addView(brand,new LinearLayout.LayoutParams(0,-2,1));
-        importButton=action("","import","导入图片",false,()->pick(1));append(top,importButton,4,0);
+        importButton=action("","import","打开图片或工程",false,()->show(dialog().setTitle("打开").setItems(new String[]{"选择图片","打开工程"},(d,i)->{if(i==0)pick(1);else projectPicker(false);}).setNegativeButton("取消",null).create()));append(top,importButton,4,0);
         mcpButton=action("MCP",false,this::mcp);append(top,mcpButton,6,0);
         save=action("导出",true,this::export);append(top,save,6,0);root.addView(top,new LinearLayout.LayoutParams(-1,-2));
         Workspace workspace=new Workspace();root.addView(workspace,new LinearLayout.LayoutParams(-1,0,1));
@@ -224,6 +224,7 @@ public final class Main extends Activity {
         TextView headline=heading("从一张照片开始",32);headline.setLetterSpacing(-.025f);content.addView(headline);gap(content,8);
         TextView desc=label("调色、裁剪、素材合成。改动只作用于画布，不覆盖原图。",15,DIM);desc.setLineSpacing(0,1.25f);content.addView(desc);gap(content,18);
         gallery=action("选择图片",true,()->pick(1));gallery.setTextSize(16);gallery.setMinHeight(dp(54));content.addView(gallery,new LinearLayout.LayoutParams(-1,-2));gap(content,18);
+        content.addView(action("打开工程",false,()->projectPicker(false)));gap(content,12);
         FrameLayout card=new FrameLayout(this);card.setBackground(Ui.shape(this,TILE,20,0));card.setClipToOutline(true);
         ImageView photo=new ImageView(this);photo.setScaleType(ImageView.ScaleType.CENTER_CROP);photo.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         try(var input=getAssets().open("sample.jpg")){BitmapFactory.Options o=new BitmapFactory.Options();o.inSampleSize=2;photo.setImageBitmap(BitmapFactory.decodeStream(input,null,o));}catch(java.io.IOException ignored){}
@@ -275,7 +276,43 @@ public final class Main extends Activity {
     void sample(){work("载入示例…",()->{ed.open(Editor.decode(ImageDecoder.createSource(getAssets(),"sample.jpg")));runOnUiThread(this::newCanvas);});}
     void newCanvas(){canvasSource=ed.original;tab=TABS[0];tool="";stage.reset();pages();refresh();}
     void pick(int type){if(busy.get()){toast("请等待处理完成");return;}Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");startActivityForResult(i,type);}
-    @Override protected void onActivityResult(int req,int res,Intent data){super.onActivityResult(req,res,data);if(req<1||req>3||res!=RESULT_OK||data==null||data.getData()==null)return;Uri uri=data.getData();work("正在读取图片…",()->{Bitmap b=Editor.decode(ImageDecoder.createSource(getContentResolver(),uri));if(req==1){ed.open(b);runOnUiThread(this::newCanvas);}else if(req==3)ed.addLayer(b,args());else{ed.composite(b,false);b.recycle();}});}
+    private int savingVersion=-1;
+    void projectPicker(boolean saving){
+        if(busy.get()){toast("请等待处理完成");return;}
+        Intent intent=new Intent(saving?Intent.ACTION_CREATE_DOCUMENT:Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE).setType(saving?"application/vnd.luma.project":"*/*");
+        if(saving){
+            savingVersion=ed.version;
+            intent.putExtra(Intent.EXTRA_TITLE,"映简-"+System.currentTimeMillis()+".luma");
+        }
+        try{startActivityForResult(intent,saving?4:5);}catch(ActivityNotFoundException e){toast("未找到系统文件选择器");}
+    }
+    void projectResult(Uri uri,boolean saving){
+        if(saving){
+            int v=savingVersion;savingVersion=-1;
+            work("正在保存工程…",()->{
+                if(v!=ed.version||ed.current==null)throw new IllegalStateException("画布已变化，请重新保存");
+                try(var out=getContentResolver().openOutputStream(uri,"wt")){Project.write(ed,out);}
+                catch(java.io.IOException e){throw new IllegalStateException("工程保存失败，请检查剩余空间或更换位置");}
+                runOnUiThread(()->toast("工程已保存"));
+            });return;
+        }
+        int v=ed.version;
+        Runnable load=()->work("正在打开工程…",()->{
+            if(v!=ed.version)throw new IllegalStateException("画布已变化，请重新打开");
+            try(var in=getContentResolver().openInputStream(uri)){ed.openProject(in);}
+            catch(java.io.IOException e){throw new IllegalStateException("无法打开工程，请选择完整且版本兼容的 .luma 文件");}
+            runOnUiThread(()->{newCanvas();toast("工程已打开");});
+        });
+        if(ed.current==null)load.run();
+        else show(dialog().setTitle("打开工程？").setMessage("这会替换当前画布并清空撤销记录，未保存的修改将丢失。")
+            .setNegativeButton("取消",null).setPositiveButton("替换画布",(d,k)->load.run()).create());
+    }
+    @Override protected void onActivityResult(int req,int res,Intent data){
+        super.onActivityResult(req,res,data);
+        if(req<1||req>5||res!=RESULT_OK||data==null||data.getData()==null)return;
+        Uri uri=data.getData();if(req==4||req==5){projectResult(uri,req==4);return;}
+        work("正在读取图片…",()->{Bitmap b=Editor.decode(ImageDecoder.createSource(getContentResolver(),uri));if(req==1){ed.open(b);runOnUiThread(this::newCanvas);}else if(req==3)ed.addLayer(b,args());else{ed.composite(b,false);b.recycle();}});}
     void pages(){
         toolbar.removeAllViews();
         LinearLayout nav=line(false);toolbar.addView(nav,new LinearLayout.LayoutParams(-1,-2));
@@ -733,7 +770,12 @@ public final class Main extends Activity {
     });}
     void export(){
         if(!hasIdleCanvas())return;
-        show(dialog().setTitle("导出到相册").setItems(new String[]{"PNG · 保留透明背景","JPG · 高画质，透明处填白"},(d,i)->work("正在导出…",()->{
+        show(dialog().setTitle("导出与保存").setItems(new String[]{"PNG · 保留透明背景","JPG · 高画质，透明处填白","保存工程 · .luma"},(d,i)->{
+            if(i==2){
+                show(dialog().setTitle("保存可编辑工程").setMessage("包含原图、隐藏图层、蒙版和抠图恢复数据，不包含撤销历史。仅分享成品请导出 PNG 或 JPG。")
+                    .setNegativeButton("取消",null).setPositiveButton("选择保存位置",(dlg,k)->projectPicker(true)).create());return;
+            }
+            work("正在导出…",()->{
             Uri u=ed.export(i==0?"png":"jpg",95);
             runOnUiThread(()->{if(isDestroyed()||isFinishing())return;
                 show(dialog().setTitle("已保存到相册").setMessage("Pictures / LumaStudio").setNegativeButton("完成",null).setPositiveButton("分享",(dd,w)->{
@@ -741,7 +783,7 @@ public final class Main extends Activity {
                     startActivity(Intent.createChooser(share,"分享图片"));
                 }).create());
             });
-        })).setNegativeButton("取消",null).create());
+        });}).setNegativeButton("取消",null).create());
     }
     void mcp(){
         if(session.starting){toast("正在启动 MCP…");return;}
