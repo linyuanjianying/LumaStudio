@@ -56,7 +56,7 @@ public final class AndroidSmoke {
         try {
             server.start();
             check(rpc(token,"initialize",args("protocolVersion","2025-03-26")).has("serverInfo"));
-            check(rpc(token,"tools/list",args()).getJSONArray("tools").length()==44);
+            check(rpc(token,"tools/list",args()).getJSONArray("tools").length()==45);
             for(String name:new String[]{"curve","hsl","local_adjust","lasso_adjust","wand_adjust"}){
                 JSONObject a=switch(name){
                     case "curve" -> args("midtones",180);
@@ -68,6 +68,10 @@ public final class AndroidSmoke {
                 check(rpc(token,"tools/call",args("name",name,"arguments",a)).getJSONObject("structuredContent").getString("applied").equals(name));
             }
             check(Color.red(editor.image().getPixel(32,32))>Color.red(editor.image().getPixel(16,32)));
+            int sampled=editor.image().getPixel(32,32);
+            JSONObject stamp=args("sx",.5,"sy",.5,"points",new JSONArray("[[0.25,0.5]]"),"size",.15);
+            check(rpc(token,"tools/call",args("name","clone_stamp","arguments",stamp)).getJSONObject("structuredContent").getString("applied").equals("clone_stamp"));
+            check(editor.image().getPixel(16,32)==sampled);
             Bitmap overlay=Bitmap.createBitmap(16,16,Bitmap.Config.ARGB_8888);overlay.eraseColor(Color.YELLOW);
             editor.addLayer(overlay,args());int id=editor.current.layer().id();
             rpc(token,"tools/call",args("name","layer_configure","arguments",args("layer_id",id,"visible",false)));
@@ -75,10 +79,34 @@ public final class AndroidSmoke {
             rpc(token,"tools/call",args("name","layer_mask","arguments",args("layer_id",id,"mode","hide","points",new JSONArray("[[0.5,0.5]]"))));
             check(editor.current.layer().mask()!=null);
         }finally{server.close();}
-        System.out.println("PASS loopback MCP HTTP initialize, tools/list, curve, hsl, local_adjust, lasso_adjust, wand_adjust, layer_configure, layer_mask");
+        System.out.println("PASS loopback MCP HTTP initialize, tools/list, curve, hsl, local_adjust, lasso_adjust, wand_adjust, clone_stamp, layer_configure, layer_mask");
     }
     public static void main(String[] argv)throws Exception {
         try{run(argv);}catch(Throwable e){e.printStackTrace(System.err);System.exit(1);}
+    }
+    static void stamp(Editor editor,Bridge bridge)throws Exception {
+        Bitmap texture=Bitmap.createBitmap(96,64,Bitmap.Config.ARGB_8888);
+        for(int y=0;y<64;y++)for(int x=0;x<96;x++)texture.setPixel(x,y,Color.rgb(x*2,y*3,77));
+        Bitmap overlay=Bitmap.createBitmap(16,16,Bitmap.Config.ARGB_8888);overlay.eraseColor(Color.RED);
+        editor.open(texture);editor.addLayer(overlay,args("x",.25,"y",.25,"scale",.15));
+        Editor.Frame frame=editor.current;int v=editor.version;
+        JSONObject stamp=args("sx",.25,"sy",.25,"points",new JSONArray("[[0.5,0.5],[0.75,0.5]]"),"size",.25,"softness",0);
+        bridge.call("clone_stamp",stamp.put("opacity",0));check(editor.current==frame&&editor.version==v);
+        bridge.call("clone_stamp",stamp.put("opacity",1));Bitmap stamped=editor.image();
+        check(stamped.getPixel(48,32)==Color.RED&&stamped.getPixel(72,32)==frame.image().getPixel(48,16));
+        check(stamped.getPixel(48,40)==texture.getPixel(48,40)&&editor.current.stack()==null&&editor.backward==2);
+        bridge.call("undo",args());check(editor.current==frame&&editor.current.stack()!=null);
+        bridge.call("redo",args());check(editor.image()==stamped);
+        editor.open(texture);v=editor.version;
+        JSONArray dot=new JSONArray("[[0.5,0.5]]");
+        for(JSONObject bad:new JSONObject[]{args("sy",.5,"points",dot),args("sx",1.1,"sy",.5,"points",dot),args("sx",.5,"sy",.5,"points",new JSONArray("[[0]]")),args("sx",.5,"sy",.5,"points",dot,"opacity",-1)}){
+            try{bridge.call("clone_stamp",bad);throw new AssertionError();}catch(IllegalArgumentException expected){}
+        }
+        bridge.call("clone_stamp",args("sx",.5,"sy",.5,"points",dot));check(editor.version==v&&editor.image()==texture);
+        bridge.call("clone_stamp",args("sx",1,"sy",1,"points",dot,"size",.25,"softness",0));
+        check(editor.image().getPixel(48,32)==texture.getPixel(95,63));
+        check(editor.image().getPixel(49,32)==texture.getPixel(49,32)&&editor.image().getPixel(48,33)==texture.getPixel(48,33));
+        System.out.println("PASS clone_stamp coordinates, layer composite, single undo, redo, no-op and bounds");
     }
     static void run(String[] argv)throws Exception {
         if(argv.length==2&&argv[0].equals("--project")){
@@ -91,7 +119,8 @@ public final class AndroidSmoke {
         if(argv.length==2 && argv[0].equals("--cutout")){cutout(argv[1]);argv=new String[0];}
         Editor editor=new Editor(new ContextWrapper(null){@Override public Context getApplicationContext(){return this;}});
         Bridge bridge=new Bridge((name,a)->{editor.apply(name,a);return args();});
-        check(bridge.tools().length()==44);
+        check(bridge.tools().length()==45);
+        stamp(editor,bridge);
         Bitmap b=Bitmap.createBitmap(200,150,Bitmap.Config.ARGB_8888);b.eraseColor(0xff558877);b.setHasAlpha(false);
         for(int y=0;y<150;y++)b.setPixel(100,y,Color.RED);editor.open(b);
         Bitmap tones=Bitmap.createBitmap(2,1,Bitmap.Config.ARGB_8888);
@@ -285,6 +314,6 @@ public final class AndroidSmoke {
         check(reopened.current.stack()==null&&reopened.current.restore().sameAs(editor.current.restore())&&reopened.original.sameAs(odd)&&reopened.image().sameAs(editor.image()));
         System.out.println("PASS .luma: pixel roundtrip, odd mask stride, hidden layers, transforms, re-edit, history reset, corruption rollback, restore");
         if(argv.length>0){var hit=editor.commons.search("sunset",3).getJSONObject(0);Bitmap asset=editor.commons.load(hit.getString("asset_id"));editor.addLayer(asset,args());System.out.println("PASS Commons "+asset.getWidth()+" x "+asset.getHeight());}
-        System.out.println("PASS Android Bridge 44 tools, retouch, matte, undo/redo, 9 photo combinations, line validation");
+        System.out.println("PASS Android Bridge 45 tools, retouch, matte, undo/redo, 9 photo combinations, line validation");
     }
 }

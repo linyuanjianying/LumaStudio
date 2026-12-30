@@ -83,6 +83,31 @@ final class BrushPixels {
             target.put(y,row);
         }
     }
+    // Sample the pre-stroke image. Overlapping dabs use the maximum coverage, not repeated paint.
+    boolean stamp(Pixels target,Pixels original,int dx,int dy,double opacity){
+        if(target==original||!(opacity>=0&&opacity<=1))throw new IllegalArgumentException("仿制参数无效");
+        if(opacity==0||(dx==0&&dy==0))return false;
+        int[] row=new int[w],source=new int[w];boolean changed=false;
+        for(int y=Math.max(0,-dy);y<Math.min(h,h-dy);y++){
+            int l=Math.max(left[y],-dx),r=Math.min(right[y],w-dx);
+            if(l>=r)continue;
+            original.row(y,row);original.row(y+dy,source);boolean dirty=false;
+            for(int x=l;x<r;x++){
+                int a=coverage[y*w+x]&255,src=source[x+dx];
+                if(a==0||(src>>>24)==0)continue;
+                int dst=row[x];
+                double fg=(src>>>24)*opacity*(a/255.0),bg=(dst>>>24)*(1-fg/255),alpha=fg+bg;
+                if(alpha<.5)continue;
+                int result=((int)(alpha+.5)<<24)
+                    |((int)((((src>>16)&255)*fg+((dst>>16)&255)*bg)/alpha+.5)<<16)
+                    |((int)((((src>>8)&255)*fg+((dst>>8)&255)*bg)/alpha+.5)<<8)
+                    |(int)(((src&255)*fg+(dst&255)*bg)/alpha+.5);
+                if(result!=dst){row[x]=result;dirty=true;}
+            }
+            if(dirty){target.put(y,row);changed=true;}
+        }
+        return changed;
+    }
     void heal(Pixels target){
         int[] row=new int[w],top=new int[w],bottom=new int[w],above=new int[w],below=new int[w];
         boolean sampled=false;

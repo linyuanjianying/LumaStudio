@@ -92,6 +92,7 @@ final class Editor {
                 if(a.length()==0)throw new IllegalArgumentException("请至少指定一个参数");
                 commitLayer(current.stack.edit(a,op.equals("layer_configure")));return;
             }
+            case "clone_stamp" -> out=TouchUp.stamp(b,a);
             case "retouch" -> out=TouchUp.brush(b,null,a,true);
             case "refine_mask" -> {out=TouchUp.brush(b,restore,a,false);if(restore==null)restore=b;}
             case "id_photo" -> {out=TouchUp.photo(ctx,b,a);restore=null;}

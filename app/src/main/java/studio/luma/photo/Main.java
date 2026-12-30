@@ -66,7 +66,8 @@ public final class Main extends Activity {
     TextView status, meta, mcpButton, save, back, next, compare, fit, importButton, gallery, example;
     String tab="调色", tool="", brush="draw", tint="#FF927B";
     double size=.04,softness=.45;
-    int brushVersion;
+    int brushVersion,stampOpacity=100,stampWidth=8,stampSoftness=45;
+    boolean stamping(){return tool.equals("brush")&&brush.equals("stamp");}
     Bitmap canvasSource;
     private static final String[] TABS={"调色","滤镜","变换","抠图","画笔","添加"};
     private static final String[] TAB_ICONS={"adjust","filter","crop","cutout","brush","add"};
@@ -260,7 +261,7 @@ public final class Main extends Activity {
             meta.setText(String.format(java.util.Locale.ROOT,"%d × %d",b.getWidth(),b.getHeight()));
             String hint=running?switch(session.phase){case "segmenting" -> "正在离线识别主体…";case "saving" -> "正在保存…";
                 case "previewing" -> "正在生成预览…";case "editing" -> PreviewController.label(session.operation)+"…";default -> session.phase;}
-                :stage.comparing?"原图 · 再点对比键可返回编辑图":switch(tool){case "crop" -> "拖出裁剪框，或选择一个比例";case "selection" -> stage.wandMode?"点选照片中的颜色，预览魔棒选区":stage.lassoMode?"沿轮廓画一圈，松手自动闭合":"拖出选区，或使用快捷范围，再点预览调节";case "text" -> "点按画布，放置文字";case "brush" -> switch(brush){case "line" -> "从细线一端拖到另一端，松手修补";case "heal" -> "涂满杂物并略超边缘，松手修补";case "erase","restore" -> (brush.equals("erase")?"擦除":"恢复")+" · 柔边 "+Math.round(softness*100)+"%";default -> "在需要修饰的位置涂画";};default -> "双指缩放 · 放大后拖动查看";};
+                :stage.comparing?"原图 · 再点对比键可返回编辑图":switch(tool){case "crop" -> "拖出裁剪框，或选择一个比例";case "selection" -> stage.wandMode?"点选照片中的颜色，预览魔棒选区":stage.lassoMode?"沿轮廓画一圈，松手自动闭合":"拖出选区，或使用快捷范围，再点预览调节";case "text" -> "点按画布，放置文字";case "brush" -> switch(brush){case "stamp" -> stage.stampHint();case "line" -> "从细线一端拖到另一端，松手修补";case "heal" -> "涂满杂物并略超边缘，松手修补";case "erase","restore" -> (brush.equals("erase")?"擦除":"恢复")+" · 柔边 "+Math.round(softness*100)+"%";default -> "在需要修饰的位置涂画";};default -> "双指缩放 · 放大后拖动查看";};
             if(!android.text.TextUtils.equals(status.getText(),hint))status.setText(hint);
             status.setTextColor(running||stage.comparing?MINT:DIM);
         }
@@ -363,16 +364,41 @@ public final class Main extends Activity {
             case "滤镜" -> {String[] titles={"自动增强","黑白","高反差","胶片","暖阳","冷调","柔彩","复古"};for(int i=0;i<titles.length;i++){final int j=i;chip(c,titles[i],false,()->slider(titles[j]+" · 强度",0,100,100,true,Editor.FILTER[j]));}}
             case "变换" -> {chip(c,"裁剪",tool.equals("crop"),()->{tool="crop";stage.crop=new RectF(.12f,.12f,.88f,.88f);pages();refresh();});chip(c,"左转",false,()->op("rotate",args("degrees",-90)));chip(c,"右转",false,()->op("rotate",args("degrees",90)));chip(c,"水平翻转",false,()->op("flip",args()));chip(c,"垂直翻转",false,()->op("flip",args("vertical",true)));chip(c,"尺寸",false,this::resize);chip(c,"还原",false,()->op("reset",args()));if(tool.equals("crop")){LinearLayout row=scroll(controls);chip(row,"应用裁剪",false,()->{RectF q=stage.crop;if(q==null)return;op("crop",args("x",q.left,"y",q.top,"width",q.width(),"height",q.height()));tool="";stage.crop=null;stage.reset();pages();refresh();});for(String ratio:new String[]{"1:1","4:5","16:9"})chip(row,ratio,false,()->stage.aspect(ratio));}}
             case "抠图" -> {chip(c,"一键抠图",false,()->op("cutout",args()));chip(c,"证件照·换底",false,this::portrait);chip(c,"精细抠图",false,this::cutOptions);chip(c,"AI 背景虚化",false,()->op("subject_effect",args("effect","blur")));chip(c,"AI 主体彩色",false,()->op("subject_effect",args("effect","mono")));chip(c,"AI 聚光",false,()->op("subject_effect",args("effect","dim")));chip(c,"擦除边缘",tool.equals("brush")&&brush.equals("erase"),()->brush("erase"));chip(c,"恢复边缘",tool.equals("brush")&&brush.equals("restore"),()->brush("restore"));chip(c,"纯色背景",false,()->color("背景颜色",s->op("background",args("color",s))));chip(c,"图片背景",false,()->pick(2));}
-            case "画笔" -> {chip(c,"消除杂物",tool.equals("brush")&&brush.equals("heal"),()->brush("heal"));chip(c,"细线消除",tool.equals("brush")&&brush.equals("line"),()->brush("line"));chip(c,"涂鸦",tool.equals("brush")&&brush.equals("draw"),()->brush("draw"));chip(c,"局部马赛克",tool.equals("brush")&&brush.equals("mosaic"),()->brush("mosaic"));chip(c,"局部擦除",tool.equals("brush")&&brush.equals("erase"),()->brush("erase"));chip(c,"笔色",false,()->color("画笔颜色",s->tint=s));}
+            case "画笔" -> {chip(c,"消除杂物",tool.equals("brush")&&brush.equals("heal"),()->brush("heal"));chip(c,"仿制图章",stamping(),()->brush("stamp"));chip(c,"细线消除",tool.equals("brush")&&brush.equals("line"),()->brush("line"));chip(c,"涂鸦",tool.equals("brush")&&brush.equals("draw"),()->brush("draw"));chip(c,"局部马赛克",tool.equals("brush")&&brush.equals("mosaic"),()->brush("mosaic"));chip(c,"局部擦除",tool.equals("brush")&&brush.equals("erase"),()->brush("erase"));chip(c,"笔色",false,()->color("画笔颜色",s->tint=s));}
             case "添加" -> {chip(c,"搜素材",false,this::searchAssets);chip(c,"图层",false,this::layerSettings);chip(c,"添加文字",tool.equals("text"),this::text);chip(c,"叠加图片",false,()->pick(3));chip(c,"图片背景",false,()->pick(2));chip(c,"纯色背景",false,()->color("背景颜色",s->op("background",args("color",s))));}
         }
-        if(tool.equals("brush")){LinearLayout row=scroll(controls);if(brush.equals("erase")||brush.equals("restore"))chip(row,"柔边 "+Math.round(softness*100)+"%",false,()->show(dialog().setTitle("边缘过渡").setItems(new String[]{"硬边","轻柔 25%","柔和 45%","柔和 75%","全柔 100%"},(d,k)->{softness=new double[]{0,.25,.45,.75,1}[k];pages();refresh();}).create()));
+        if(stamping()){
+            LinearLayout row=scroll(controls);
+            chip(row,"重新取样",false,()->{stage.clearSample();refresh();});
+            chip(row,"笔刷设置",false,this::stampOptions);
+            chip(row,"定点仿制",false,this::stampPoint);
+        }else if(tool.equals("brush")){LinearLayout row=scroll(controls);if(brush.equals("erase")||brush.equals("restore"))chip(row,"柔边 "+Math.round(softness*100)+"%",false,()->show(dialog().setTitle("边缘过渡").setItems(new String[]{"硬边","轻柔 25%","柔和 45%","柔和 75%","全柔 100%"},(d,k)->{softness=new double[]{0,.25,.45,.75,1}[k];pages();refresh();}).create()));
             for(double i:new double[]{.2,.5,1,1.2,2,4,8,14,24})chip(row,"笔宽 "+(i==(int)i?String.valueOf((int)i):String.valueOf(i))+"%",Math.abs(size-i/100d)<.0001,()->{size=i/100d;pages();refresh();});}
     }
     boolean hasIdleCanvas(){if(stage.comparing){stage.comparing=false;refresh();}if(busy.get()){toast("正在处理图片，请稍候");return false;}return ed.current!=null;}
     void brush(String mode){
         if(!mode.equals(brush))size=mode.equals("line")?.012:mode.equals("erase")||mode.equals("restore")?.02:.04;
-        tool="brush";brush=mode;pages();refresh();
+        stage.clearSample();tool="brush";brush=mode;pages();refresh();
+    }
+    void stampOptions(){
+        LinearLayout body=line(true);pad(body,20,10,20,10);
+        SeekBar width=option(body,"笔宽",1,35,stampWidth),soft=option(body,"柔边",0,100,stampSoftness),alpha=option(body,"不透明度",1,100,stampOpacity);
+        body.addView(label("笔宽按照片短边计算。每笔从取样点出发，取样范围随笔迹移动。",13,DIM));
+        show(dialog().setTitle("仿制图章").setView(verticalScroll(body)).setNegativeButton("取消",null).setPositiveButton("应用",(d,k)->{
+            stampWidth=width.getProgress();stampSoftness=soft.getProgress();stampOpacity=alpha.getProgress();refresh();
+        }).create());
+    }
+    void stampPoint(){
+        int version=ed.version;LinearLayout body=line(true);pad(body,20,10,20,10);
+        body.addView(label("从照片左上角计算位置，仿制一个笔刷大小的区域。操作会合并图片图层，可撤销。",13,DIM));
+        SeekBar fromX=option(body,"取样点 · 横向",0,100,stage.sampled()?Math.round(stage.sampleU*100):25);
+        SeekBar fromY=option(body,"取样点 · 纵向",0,100,stage.sampled()?Math.round(stage.sampleV*100):50);
+        SeekBar toX=option(body,"目标点 · 横向",0,100,75),toY=option(body,"目标点 · 纵向",0,100,50);
+        show(dialog().setTitle("定点仿制").setView(verticalScroll(body)).setNegativeButton("取消",null).setPositiveButton("仿制",(d,k)->{
+            if(!hasIdleCanvas()||ed.version!=version||!stamping()){toast("画布已更新，请重新取样");return;}
+            stage.sample(fromX.getProgress()/100f,fromY.getProgress()/100f,version);
+            stage.stamp(new JSONArray().put(new JSONArray(java.util.Arrays.asList(toX.getProgress()/100d,toY.getProgress()/100d))),version);
+        }).create());
     }
     SeekBar option(LinearLayout parent,String title,int min,int max,int value){
         TextView text=label(title+" · "+value+(title.equals("旋转")?"°":"%"),14,TEXT);parent.addView(text);
@@ -836,9 +862,33 @@ public final class Main extends Activity {
     final class Stage extends View {
         final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG); final RectF imageRect=new RectF();
         boolean comparing, pinching, lassoMode, wandMode; RectF crop; JSONArray pending,polygon,drawing; String caption; Path trail; float sx,sy,ox,oy,z=1,dx,dy; int lastW,lastH,selectionVersion; final ScaleGestureDetector pinch;
+        int sampleVersion=-1;
+        float sampleU,sampleV;
+        boolean sampled(){return sampleVersion==ed.version;}
+        void clearSample(){sampleVersion=-1;pending=null;trail=null;invalidate();}
+        void sample(float u,float v,int version){sampleU=u;sampleV=v;sampleVersion=version;refresh();}
+        String stampHint(){
+            if(!sampled())return "点按照片，选择要复制的纹理";
+            return ed.current.stack()!=null?"涂画会合并图层，可撤销":"在目标处涂画 · 每笔从十字处取样";
+        }
+        void stamp(JSONArray path,int expected){
+            if(!sampled()||expected!=ed.version){toast("请重新取样");return;}
+            JSONObject a=args("sx",sampleU,"sy",sampleV,"points",path,"size",stampWidth/100d,"softness",stampSoftness/100d,"opacity",stampOpacity/100d);
+            work("正在仿制…",()->{
+                if(expected!=ed.version)throw new IllegalStateException("画布已更新，请重新取样");
+                ed.apply("clone_stamp",a);int version=ed.version;
+                runOnUiThread(()->{
+                    if(stamping()&&sampleVersion==expected&&ed.version==version){
+                        sampleVersion=version;
+                        if(version==expected)toast("没有可见变化，请换个取样点或目标位置");
+                        refresh();
+                    }
+                });
+            });
+        }
         Stage(){super(Main.this);setContentDescription("照片画布");pinch=new ScaleGestureDetector(Main.this,new ScaleGestureDetector.SimpleOnScaleGestureListener(){@Override public boolean onScale(ScaleGestureDetector d){z=Math.max(1,Math.min(5,z*d.getScaleFactor()));if(z==1){dx=0;dy=0;}invalidate();return true;}});}
         void fit(){z=1;dx=dy=0;invalidate();}
-        void reset(){comparing=false;pinching=false;crop=null;polygon=drawing=null;pending=null;trail=null;caption=null;imageRect.setEmpty();lastW=lastH=0;fit();}
+        void reset(){clearSample();comparing=false;pinching=false;crop=null;polygon=drawing=null;pending=null;trail=null;caption=null;imageRect.setEmpty();lastW=lastH=0;fit();}
         @Override protected void onDraw(Canvas c){super.onDraw(c);Editor.Frame f=ed.current;if(f==null)return;Bitmap b=comparing?ed.original:f.image();if(b==null)return;
             int w=b.getWidth(),h=b.getHeight();if(!comparing&&(lastW!=w||lastH!=h)){lastW=w;lastH=h;z=1;dx=dy=0;}
             float k=Math.min(Math.max(1,getWidth()-dp(26))/(float)w,Math.max(1,getHeight()-dp(20))/(float)h)*z;
@@ -846,7 +896,8 @@ public final class Main extends Activity {
             c.save();c.clipRect(imageRect);int tile=dp(11);int startX=Math.max(0,(int)Math.floor(-imageRect.left/tile)),startY=Math.max(0,(int)Math.floor(-imageRect.top/tile));int nx=Math.min((int)Math.ceil(imageRect.width()/tile),(int)Math.ceil((getWidth()-imageRect.left)/tile)),ny=Math.min((int)Math.ceil(imageRect.height()/tile),(int)Math.ceil((getHeight()-imageRect.top)/tile));p.setStyle(Paint.Style.FILL);
             for(int j=startY;j<ny;j++)for(int i=startX;i<nx;i++){p.setColor((i+j)%2==0?0xff48504f:0xff323938);float x=px+i*tile,y=py+j*tile;c.drawRect(x,y,x+tile,y+tile,p);}
             p.setColor(Color.WHITE);c.drawBitmap(b,null,imageRect,p);
-            if(!comparing&&trail!=null&&tool.equals("brush")){p.setStrokeWidth((float)size*Math.min(imageRect.width(),imageRect.height()));p.setStyle(Paint.Style.STROKE);p.setStrokeCap(Paint.Cap.ROUND);p.setStrokeJoin(Paint.Join.ROUND);p.setColor(brush.equals("draw")?Color.parseColor(tint):0xaa9bf5ce);c.drawPath(trail,p);p.setStyle(Paint.Style.FILL);}
+            if(!comparing&&stamping())drawStamp(c,b);
+            else if(!comparing&&trail!=null&&tool.equals("brush")){p.setStrokeWidth((float)size*Math.min(imageRect.width(),imageRect.height()));p.setStyle(Paint.Style.STROKE);p.setStrokeCap(Paint.Cap.ROUND);p.setStrokeJoin(Paint.Join.ROUND);p.setColor(brush.equals("draw")?Color.parseColor(tint):0xaa9bf5ce);c.drawPath(trail,p);p.setStyle(Paint.Style.FILL);}
             if(!comparing&&crop!=null&&(tool.equals("crop")||(tool.equals("selection")&&!lassoMode&&!wandMode))){float l=px+crop.left*imageRect.width(),r=px+crop.right*imageRect.width(),t=py+crop.top*imageRect.height(),bt=py+crop.bottom*imageRect.height();p.setColor(0x99101314);c.drawRect(px,py,imageRect.right,t,p);c.drawRect(px,bt,imageRect.right,imageRect.bottom,p);c.drawRect(px,t,l,bt,p);c.drawRect(r,t,imageRect.right,bt,p);p.setColor(MINT);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(1));c.drawRect(l,t,r,bt,p);p.setColor(0x99ffffff);if(tool.equals("crop"))for(int i=1;i<3;i++){float x=l+(r-l)*i/3,y=t+(bt-t)*i/3;c.drawLine(x,t,x,bt,p);c.drawLine(l,y,r,y,p);}p.setStyle(Paint.Style.FILL);}
             if(!comparing&&tool.equals("selection")&&lassoMode)drawLasso(c);
             p.setColor(0x26ffffff);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(1));
@@ -854,6 +905,35 @@ public final class Main extends Activity {
             c.restore();
         }
         void aspect(String ratio){Bitmap b=ed.image();String[] parts=ratio.split(":");float k=Float.parseFloat(parts[0])/Float.parseFloat(parts[1])*b.getHeight()/b.getWidth();float w=Math.min(.98f,.98f*k),h=w/k;crop=new RectF((1-w)/2,(1-h)/2,(1+w)/2,(1+h)/2);invalidate();}
+        // Draw the sampled texture in screen space. Soft edges are computed at full resolution on release.
+        void drawStamp(Canvas c,Bitmap bitmap){
+            if(!sampled()&&pending==null)return;
+            float w=imageRect.width(),h=imageRect.height(),r=stampWidth*.005f*Math.min(w,h);
+            float u=sampleU,v=sampleV;
+            if(pending!=null){
+                JSONArray last=pending.optJSONArray(pending.length()-1);
+                float x=(float)last.optDouble(0),y=(float)last.optDouble(1);
+                if(!sampled()){u=x;v=y;}
+                else {
+                    u+=x-sx;v+=y-sy;
+                    RectF source=new RectF(imageRect);source.offset((sx-sampleU)*w,(sy-sampleV)*h);
+                    Matrix m=new Matrix();m.setRectToRect(new RectF(0,0,bitmap.getWidth(),bitmap.getHeight()),source,Matrix.ScaleToFit.FILL);
+                    BitmapShader texture=new BitmapShader(bitmap,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP);texture.setLocalMatrix(m);
+                    Paint pen=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);pen.setShader(texture);
+                    pen.setStyle(Paint.Style.STROKE);pen.setStrokeWidth(2*r);pen.setStrokeCap(Paint.Cap.ROUND);pen.setStrokeJoin(Paint.Join.ROUND);
+                    pen.setAlpha(Math.round(stampOpacity*2.55f));c.save();c.clipRect(source);c.drawPath(trail,pen);c.restore();
+                    pen.setShader(null);pen.setColor(TEXT);pen.setStrokeWidth(dp(1));
+                    c.drawCircle(imageRect.left+x*w,imageRect.top+y*h,r,pen);
+                }
+            }
+            float cx=imageRect.left+u*w,cy=imageRect.top+v*h,d=dp(7);
+            p.setStyle(Paint.Style.STROKE);
+            for(int pass=0;pass<2;pass++){
+                p.setColor(pass==0?CANVAS:MINT);p.setStrokeWidth(dp(pass==0?3:1));
+                c.drawCircle(cx,cy,r,p);c.drawLine(cx-d,cy,cx+d,cy,p);c.drawLine(cx,cy-d,cx,cy+d,p);
+            }
+            p.setStyle(Paint.Style.FILL);
+        }
         void drawLasso(Canvas c){
             JSONArray points=drawing!=null?drawing:polygon;
             if(points==null||points.length()<2)return;
@@ -887,12 +967,19 @@ public final class Main extends Activity {
                 pending=new JSONArray().put(new JSONArray(java.util.Arrays.asList(sx,sy)));
                 trail.rewind();trail.moveTo(imageRect.left+sx*imageRect.width(),imageRect.top+sy*imageRect.height());
             }
-            if(pending.length()>=2048)return;
+            if(pending.length()>=2048){
+                if(!stamping())return;
+                JSONArray shorter=new JSONArray();for(int i=0;i<2048;i+=2)shorter.put(pending.optJSONArray(i));pending=shorter;
+            }
             pending.put(new JSONArray(java.util.Arrays.asList(u,v)));
             trail.lineTo(imageRect.left+u*imageRect.width(),imageRect.top+v*imageRect.height());
         }
         void commitPen(float u,float v){
             if(u!=sx||v!=sy||pending.length()>1||brush.equals("line"))addPoint(u,v);
+            if(stamping()){
+                if(!sampled())sample(u,v,brushVersion);else stamp(pending,brushVersion);
+                return;
+            }
             int expected=brushVersion;
             String operation=switch(brush){case "line","heal" -> "retouch";case "erase","restore" -> "refine_mask";default -> "stroke";};
             JSONObject parameters=args("mode",brush.equals("heal")?"brush":brush,"points",pending,"size",size,operation.equals("refine_mask")?"softness":"color",operation.equals("refine_mask")?softness:tint);
@@ -903,7 +990,7 @@ public final class Main extends Activity {
             pinch.onTouchEvent(e);if(e.getPointerCount()>1){pinching=true;drawing=null;pending=null;trail=null;invalidate();return true;}if(pinching){if(a==1||a==3)pinching=false;return true;}
             if(imageRect.isEmpty())return false;float u=Math.max(0,Math.min(1,(x-imageRect.left)/imageRect.width())),v=Math.max(0,Math.min(1,(y-imageRect.top)/imageRect.height()));
             if(a==0){if(!imageRect.contains(x,y))return false;sx=u;sy=v;ox=x;oy=y;brushVersion=ed.version;if(tool.equals("selection")&&lassoMode){drawing=new JSONArray();lassoPoint(u,v);}if(tool.equals("brush")){pending=new JSONArray().put(new JSONArray(java.util.Arrays.asList(u,v)));trail=new Path();trail.moveTo(x,y);trail.lineTo(x+.01f,y);}}
-            else if(a==2){if(brushVersion!=ed.version){pending=null;trail=null;return true;}if(tool.equals("brush")&&pending!=null&&pending.length()<2048){addPoint(u,v);}else if(tool.equals("selection")&&lassoMode){if(drawing!=null)lassoPoint(u,v);}else if(tool.equals("crop")||(tool.equals("selection")&&!wandMode)){dragBox(u,v);}else if(tool.isEmpty()&&z>1){dx+=x-ox;dy+=y-oy;dx=Math.max(-imageRect.width()/2,Math.min(imageRect.width()/2,dx));dy=Math.max(-imageRect.height()/2,Math.min(imageRect.height()/2,dy));}ox=x;oy=y;}
+            else if(a==2){if(brushVersion!=ed.version){pending=null;trail=null;return true;}if(tool.equals("brush")&&pending!=null&&(stamping()||pending.length()<2048)){addPoint(u,v);}else if(tool.equals("selection")&&lassoMode){if(drawing!=null)lassoPoint(u,v);}else if(tool.equals("crop")||(tool.equals("selection")&&!wandMode)){dragBox(u,v);}else if(tool.isEmpty()&&z>1){dx+=x-ox;dy+=y-oy;dx=Math.max(-imageRect.width()/2,Math.min(imageRect.width()/2,dx));dy=Math.max(-imageRect.height()/2,Math.min(imageRect.height()/2,dy));}ox=x;oy=y;}
             else if(a==1){if(brushVersion==ed.version&&tool.equals("selection")){
                 if(wandMode)wandAdjust(u,v);
                 else if(lassoMode&&drawing!=null){lassoPoint(u,v);if(drawing.length()>=3)polygon=drawing;}
