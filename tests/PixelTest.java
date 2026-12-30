@@ -9,6 +9,12 @@ public final class PixelTest implements BrushPixels.Pixels {
     static void reject(Runnable r){try{r.run();throw new AssertionError();}catch(IllegalArgumentException expected){}}
     public static void main(String[] args){new PixelTest().run();}
     void run(){
+        float red=Hsl.center("red");
+        check(Hsl.apply(0x80ff0000,red,120,0,0)==0x8000ff00);
+        check(Hsl.apply(0xff808080,red,0,100,100)==0xff808080);
+        check(Hsl.apply(0xffffff00,red,0,0,-100)==0xffffff00);
+        check(Hsl.apply(0xffff0100,red,0,0,-40)>>>16==Hsl.apply(0xffff0001,red,0,0,-40)>>>16);
+        reject(()->Hsl.center("orange"));
         int[] lut=ToneCurve.table(64,128,192);
         for(int x=0;x<256;x++)check(lut[x]==x);
         lut=ToneCurve.table(48,128,208);

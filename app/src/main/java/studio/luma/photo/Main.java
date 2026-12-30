@@ -294,6 +294,7 @@ public final class Main extends Activity {
         switch(tab){
             case "调色" -> {String[] titles={"亮度","对比","饱和","色温","色调","高光","阴影","曝光","锐化","模糊","柔化","暗角","颗粒","色相","色阶","中间调","鼓包与收缩","旋涡","透明前景投影","白色色阶","黑色色阶","清晰度","去雾","自然饱和"};
                 chip(c,"RGB 曲线",false,this::curve);
+                chip(c,"HSL 分色",false,this::hsl);
                 for(int i=0;i<titles.length;i++) {
                     String title=titles[i], key=Editor.ADJ[i];
                     int low=Effects.minimum(key);
@@ -406,6 +407,11 @@ public final class Main extends Activity {
             new String[]{"shadows","midtones","highlights"},new int[]{0,0,0},new int[]{255,255,255},new int[]{64,128,192},
             (b,c,v)->Effects.curve(b,c,v[0],v[1],v[2]));
     }
+    void hsl(){
+        colorControls("HSL 分色","hsl",new String[]{"红色","黄色","绿色","青色","蓝色","洋红"},
+            Hsl.BANDS,new String[]{"色相","饱和","明度"},new String[]{"hue","saturation","lightness"},
+            new int[]{-180,-100,-100},new int[]{180,100,100},new int[]{0,0,0},(b,c,v)->Effects.hsl(b,c,v[0],v[1],v[2]));
+    }
     void colorControls(String title,String operation,String[] names,String[] channels,String[] labels,
             String[] keys,int[] min,int[] max,int[] initial,ColorPreview effect){
         if(!hasIdleCanvas())return;
@@ -430,7 +436,7 @@ public final class Main extends Activity {
             TextView caption=readings[i]=label(labels[i]+" · "+initial[i],13,DIM);caption.setLabelFor(bar.getId());
             body.addView(caption);body.addView(bar,new LinearLayout.LayoutParams(-1,dp(TOUCH)));
         }
-        TextView hint=label("切换通道只预览当前通道；应用后才会修改画布。",13,DIM);body.addView(hint);
+        TextView hint=label("同一组数值会预览到所选通道，点应用后才会修改画布。",13,DIM);body.addView(hint);
         final java.util.function.Supplier<int[]> read=()->{
             int[] v=new int[keys.length];for(int i=0;i<v.length;i++)v[i]=sliders[i].getProgress()+min[i];return v;
         };
@@ -451,7 +457,7 @@ public final class Main extends Activity {
                     if(ticket!=revision)return;
                     try{
                         Bitmap b=effect.render(source,channel,v);
-                        runOnUiThread(()->{if(d.isShowing()&&ticket==revision){preview.setImageBitmap(b);hint.setText("切换通道只预览当前通道；应用后才会修改画布。");}else if(b!=source)b.recycle();});
+                        runOnUiThread(()->{if(d.isShowing()&&ticket==revision){preview.setImageBitmap(b);hint.setText("同一组数值会预览到所选通道，点应用后才会修改画布。");}else if(b!=source)b.recycle();});
                     }catch(Exception|OutOfMemoryError ignored){runOnUiThread(()->{if(d.isShowing()&&ticket==revision)hint.setText("暂时无法预览。仍可应用到画布。");});}
                 });
             }

@@ -49,6 +49,7 @@ final class Bridge implements McpServer.Handler {
             .put(def("replace_background","用已上传图片填充当前画布底层，居中裁切铺满。请先抠图或擦除以露出背景，操作可撤销。",Editor.args("image_id",imageId),"image_id"))
             .put(def("get_result","只读获取当前成品预览（与 finish 同格式和尺寸上限），返回标准 MCP 图片内容。不保存、不改变画布、不更新悬浮预览。",Editor.args()))
             .put(def("adjust","调色。whites 白场、blacks 黑场、clarity 局部清晰度、dehaze 正去雾负加雾、vibrance 自然饱和、hue 色相±180度，levels 色阶收紧或压缩，gamma 中间调，bulge 鼓包或收缩，twirl 旋涡，均用 -100 至 100。透明前景右下投影 drop_shadow 及 sharpen blur smooth vignette grain 仅 0–100。",Editor.args("key",titles(Editor.ADJ),"value",range("number",-100,100)),"key","value"))
+            .put(def("hsl","独立调节一个颜色范围；相邻颜色平滑过渡，灰阶不染色。hue 为色相偏移度数，另外两项为百分比，均默认 0。",Editor.args("channel",titles(Hsl.BANDS),"hue",range("integer",-180,180),"saturation",range("integer",-100,100),"lightness",range("integer",-100,100)),"channel"))
             .put(def("curve","RGB 或单通道曲线；输入 64、128、192 的输出值分别为 shadows、midtones、highlights，范围 0–255，默认不变；两端固定。",Editor.args("channel",titles("rgb","red","green","blue"),"shadows",range("integer",0,255),"midtones",range("integer",0,255),"highlights",range("integer",0,255))))
             .put(def("filter","对当前画布应用滤镜；auto 为自动增强。",Editor.args("key",titles(Editor.FILTER),"strength",positive),"key"))
             .put(def("cutout","使用内置模型对当前画布离线去背景，保留透明度。全部修改完成后调用 finish 一次，返回成品并更新映简悬浮窗。",Editor.args("threshold",range("number",.05,.95),"feather",coord)))

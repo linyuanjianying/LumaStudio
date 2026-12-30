@@ -73,6 +73,8 @@ final class Editor {
             case "subject_effect" -> out=Studio.subject(ctx,b,a);
             case "repair","replace_text","local_adjust" -> out=Studio.patch(b,op,a);
             case "adjust" -> out=Effects.adjust(b,a.getString("key"),(float)num(a,"value",0,-100,100));
+            case "hsl" -> out=Effects.hsl(b,a.getString("channel"),integer(a,"hue",0,-180,180),
+                integer(a,"saturation",0,-100,100),integer(a,"lightness",0,-100,100));
             case "curve" -> out=Effects.curve(b,a.optString("channel","rgb"),integer(a,"shadows",64,0,255),
                 integer(a,"midtones",128,0,255),integer(a,"highlights",192,0,255));
             case "filter" -> out=Effects.filter(b,a.getString("key"),(float)num(a,"strength",100,0,100));

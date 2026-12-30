@@ -44,12 +44,23 @@ public final class Effects {
         requireBitmap(src);checkPixels(src);
         int mask=ToneCurve.mask(channel),lut[]=ToneCurve.table(shadows,midtones,highlights);
         if(shadows==64&&midtones==128&&highlights==192)return src;
+        return map(src,c->ToneCurve.apply(c,mask,lut));
+    }
+
+    static Bitmap hsl(Bitmap src,String band,int hue,int saturation,int lightness) {
+        requireBitmap(src);checkPixels(src);
+        float center=Hsl.center(band);
+        range(hue,-180,180,"色相");range(saturation,-100,100,"饱和");range(lightness,-100,100,"明度");
+        return hue==0&&saturation==0&&lightness==0?src:map(src,c->Hsl.apply(c,center,hue,saturation,lightness));
+    }
+
+    private static Bitmap map(Bitmap src,java.util.function.IntUnaryOperator fn) {
         int w=src.getWidth(),h=src.getHeight();
         Bitmap result=Bitmap.createBitmap(w,h,Config.ARGB_8888);result.setDensity(src.getDensity());
         int[] row=new int[w];
         for(int y=0;y<h;y++) {
             src.getPixels(row,0,w,0,y,w,1);
-            for(int x=0;x<w;x++)row[x]=ToneCurve.apply(row[x],mask,lut);
+            for(int x=0;x<w;x++)row[x]=fn.applyAsInt(row[x]);
             result.setPixels(row,0,w,0,y,w,1);
         }
         return result;

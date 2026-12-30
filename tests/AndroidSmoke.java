@@ -38,7 +38,7 @@ public final class AndroidSmoke {
         if(argv.length==2 && argv[0].equals("--cutout")){cutout(argv[1]);argv=new String[0];}
         Editor editor=new Editor(new ContextWrapper(null){@Override public Context getApplicationContext(){return this;}});
         Bridge bridge=new Bridge((name,a)->{editor.apply(name,a);return args();});
-        check(bridge.tools().length()==39);
+        check(bridge.tools().length()==40);
         Bitmap b=Bitmap.createBitmap(200,150,Bitmap.Config.ARGB_8888);b.eraseColor(0xff558877);b.setHasAlpha(false);
         for(int y=0;y<150;y++)b.setPixel(100,y,Color.RED);editor.open(b);
         Bitmap tones=Bitmap.createBitmap(2,1,Bitmap.Config.ARGB_8888);
@@ -49,6 +49,13 @@ public final class AndroidSmoke {
         bridge.call("undo",args());check(editor.image()==tones);
         bridge.call("redo",args());check(editor.image().getPixel(0,0)==0xffc840c0);
         System.out.println("PASS curve identity, red channel, alpha, undo and redo");
+        Bitmap stripes=Bitmap.createBitmap(3,1,Bitmap.Config.ARGB_8888);
+        stripes.setPixel(0,0,0x80ff0000);stripes.setPixel(1,0,0xff0000ff);stripes.setPixel(2,0,0xff777777);
+        editor.open(stripes);bridge.call("hsl",args("channel","red"));check(editor.image()==stripes);
+        bridge.call("hsl",args("channel","red","hue",120));
+        check(editor.image().getPixel(0,0)==0x8000ff00&&editor.image().getPixel(1,0)==0xff0000ff&&editor.image().getPixel(2,0)==0xff777777);
+        bridge.call("undo",args());check(editor.image()==stripes);
+        System.out.println("PASS HSL channel isolation, alpha and undo");
         Bridge guard=new Bridge((name,a)->{throw new AssertionError("invalid input reached editor");});
         for(JSONObject bad:new JSONObject[]{args("key","unknown","value",1),args("key","clarity","value",101)}) {
             try{guard.call("adjust",bad);throw new AssertionError();}catch(IllegalArgumentException expected){}
@@ -104,6 +111,6 @@ public final class AndroidSmoke {
         bridge.call("undo",args());check(editor.current.layer().opacity()==1);
         System.out.println("PASS layer editing");
         if(argv.length>0){var hit=editor.commons.search("sunset",3).getJSONObject(0);Bitmap asset=editor.commons.load(hit.getString("asset_id"));editor.addLayer(asset,args());System.out.println("PASS Commons "+asset.getWidth()+" x "+asset.getHeight());}
-        System.out.println("PASS Android Bridge 39 tools, retouch, matte, undo/redo, 9 photo combinations, line validation");
+        System.out.println("PASS Android Bridge 40 tools, retouch, matte, undo/redo, 9 photo combinations, line validation");
     }
 }
