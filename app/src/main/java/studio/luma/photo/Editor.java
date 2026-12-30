@@ -39,7 +39,11 @@ final class Editor {
         if(stack==null)stack=new LayerStack(b,java.util.List.of());
         commitLayer(stack.add(PhotoLayer.add(nextLayerId,src).edit(a)));nextLayerId++;
     }
-    void commitLayer(LayerStack stack){if(!stack.equals(current.stack))push(new Frame(stack.render(),current.restore,stack,current.recipe));}
+    void commitLayer(LayerStack stack){
+        if(stack.equals(current.stack))return;
+        boolean empty=stack.layers().isEmpty();
+        push(new Frame(empty?stack.base():stack.render(),current.restore,empty?null:stack,current.recipe));
+    }
     Presets presets(){return new Presets(ctx.getFilesDir());}
     void applyRecipe(Recipe extra){
         Bitmap b=image();if(extra.empty())return;
@@ -104,6 +108,15 @@ final class Editor {
         switch(op){
             case "preset_apply" -> {
                 applyRecipe(presets().get(a.getString("name")).scaled(integer(a,"strength",100,0,100)));return;
+            }
+            case "layer_duplicate","layer_delete" -> {
+                if(current.stack==null)throw new IllegalStateException("请先添加图片图层");
+                if(!a.has("layer_id"))throw new IllegalArgumentException("请指定图层");
+                int id=integer(a,"layer_id",0,1,Integer.MAX_VALUE);
+                if(op.equals("layer_duplicate")){
+                    commitLayer(current.stack.duplicate(id,nextLayerId));nextLayerId++;
+                }else commitLayer(current.stack.remove(id));
+                return;
             }
             case "layer_mask" -> {
                 if(current.stack==null)throw new IllegalStateException("请先添加图片图层");

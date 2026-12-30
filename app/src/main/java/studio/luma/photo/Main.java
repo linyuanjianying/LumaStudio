@@ -193,7 +193,7 @@ public final class Main extends Activity {
         stage=new Stage();work.addView(stage,new FrameLayout.LayoutParams(-1,-1));
         landing();
         editorMeta=line(true);pad(editorMeta,14,7,14,6);editorMeta.setBackgroundColor(INFRA);
-        history=line(false);meta=eyebrow("");meta.setLetterSpacing(.06f);meta.setFontFeatureSettings("tnum");
+        history=line(false);meta=action("分屏对比",false,()->{if(hasIdleCanvas())CompareDialog.show(this);});meta.setTextSize(12);pad(meta,2,2,2,2);meta.setLetterSpacing(.06f);meta.setFontFeatureSettings("tnum");
         history.addView(meta,new LinearLayout.LayoutParams(0,-2,1));
         fit=action("","fit","适应画布",false,()->{stage.fit();refresh();});append(history,fit,4,0);
         back=action("","undo","撤销",false,()->op("undo",args()));append(history,back,4,0);
@@ -263,8 +263,9 @@ public final class Main extends Activity {
         mcpButton.setText(online?"MCP · 开":session.starting?"MCP…":"MCP");mcpButton.setContentDescription("MCP 协作设置");state(mcpButton,online?"运行中":session.starting?"启动中":"已关闭");
         if(mcpButton.isSelected()!=online)setSelectedStyle(mcpButton,online);
         if(has){
+            if(!running)thumbnails();
             Bitmap b=stage.comparing&&ed.original!=null?ed.original:f.image();
-            meta.setText(String.format(java.util.Locale.ROOT,"%d × %d",b.getWidth(),b.getHeight()));
+            meta.setText(String.format(java.util.Locale.ROOT,"%d × %d\n分屏对比",b.getWidth(),b.getHeight()));
             String hint=running?switch(session.phase){case "segmenting" -> "正在离线识别主体…";case "saving" -> "正在保存…";
                 case "previewing" -> "正在生成预览…";case "editing" -> PreviewController.label(session.operation)+"…";default -> session.phase;}
                 :stage.comparing?"原图 · 再点对比键可返回编辑图":switch(tool){case "crop" -> "拖出裁剪框，或选择一个比例";case "selection" -> stage.wandMode?"点选照片中的颜色，预览魔棒选区":stage.lassoMode?"沿轮廓画一圈，松手自动闭合":"拖出选区，或使用快捷范围，再点预览调节";case "text" -> "点按画布，放置文字";case "brush" -> switch(brush){case "stamp" -> stage.stampHint();case "line" -> "从细线一端拖到另一端，松手修补";case "heal" -> "涂满杂物并略超边缘，松手修补";case "erase","restore" -> (brush.equals("erase")?"擦除":"恢复")+" · 柔边 "+Math.round(softness*100)+"%";default -> "在需要修饰的位置涂画";};default -> "双指缩放 · 放大后拖动查看";};
@@ -323,7 +324,34 @@ public final class Main extends Activity {
         Uri uri=data.getData();if(req==4||req==5){projectResult(uri,req==4);return;}
         work("正在读取图片…",()->{Bitmap b=Editor.decode(ImageDecoder.createSource(getContentResolver(),uri));if(req==1){ed.open(b);runOnUiThread(this::newCanvas);}else if(req==3)ed.addLayer(b,args());else{ed.composite(b,false);b.recycle();}});}
     private boolean compactTools;
+    private LinearLayout looks;
+    private int thumbVersion=-1;
+    private void thumbnails(){
+        LinearLayout row=looks;int version=ed.version;
+        if(row==null||ed.current==null||thumbVersion==version)return;
+        thumbVersion=version;Bitmap original=ed.image();
+        worker.execute(()->{
+            try{
+                if(version!=ed.version)return;
+                Bitmap small=Batch.shrink(original,160);
+                for(int i=0;i<Editor.FILTER.length&&ed.version==version;i++){
+                    int index=i;Bitmap result=Effects.filter(small,Editor.FILTER[i],100);
+                    runOnUiThread(()->{
+                        if(row!=looks||ed.version!=version||isDestroyed()){result.recycle();return;}
+                        TextView button=(TextView)row.getChildAt(index);
+                        Drawable thumb=new android.graphics.drawable.BitmapDrawable(getResources(),result);
+                        float k=dp(50)/(float)Math.max(result.getWidth(),result.getHeight());
+                        int w=Math.max(1,Math.round(k*result.getWidth())),h=Math.max(1,Math.round(k*result.getHeight()));
+                        int x=(dp(50)-w)/2,y=(dp(50)-h)/2;
+                        Drawable tile=new android.graphics.drawable.InsetDrawable(thumb,x,y,dp(50)-w-x,dp(50)-h-y);
+                        tile.setBounds(0,0,dp(50),dp(50));button.setCompoundDrawablesRelative(null,tile,null,null);
+                    });
+                }
+            }catch(RuntimeException|OutOfMemoryError ignored){ /* Text buttons stay usable. */ }
+        });
+    }
     void pages(){
+        looks=null;thumbVersion=-1;
         toolbar.removeAllViews();
         LinearLayout nav=line(false);toolbar.addView(nav,new LinearLayout.LayoutParams(-1,-2));
         for(int i=0;i<TABS.length;i++){
@@ -376,7 +404,16 @@ public final class Main extends Activity {
                     chip(c,title,false,()->slider(title,low,100,low==0?35:0,false,key));
                 }
             }
-            case "滤镜" -> {String[] titles=Recipe.FILTER_NAMES;chip(c,"调色预设",false,()->new PresetDialog(this).show());chip(c,"批量处理",false,()->BatchDialog.pick(this));for(int i=0;i<titles.length;i++){final int j=i;chip(c,titles[i],false,()->slider(titles[j]+" · 强度",0,100,100,true,Editor.FILTER[j]));}}
+            case "滤镜" -> {
+                looks=c;String[] titles=Recipe.FILTER_NAMES;
+                for(int i=0;i<titles.length;i++){
+                    int j=i;chip(c,titles[j],false,()->slider(titles[j]+" · 强度",0,100,100,true,Editor.FILTER[j]));
+                    TextView button=(TextView)c.getChildAt(i);pad(button,7,5,7,5);button.setTextSize(13);button.setCompoundDrawablePadding(dp(4));
+                    Drawable emptyTile=Ui.shape(this,CANVAS,8,LINE);emptyTile.setBounds(0,0,dp(50),dp(50));button.setCompoundDrawablesRelative(null,emptyTile,null,null);
+                }
+                chip(c,"调色预设",false,()->new PresetDialog(this).show());chip(c,"批量处理",false,()->BatchDialog.pick(this));
+                thumbnails();
+            }
             case "变换" -> {chip(c,"裁剪",tool.equals("crop"),()->{tool="crop";stage.crop=new RectF(.12f,.12f,.88f,.88f);pages();refresh();});chip(c,"自由旋转",false,()->new LevelDialog(this).show());chip(c,"透视矫正",false,()->new PerspectiveDialog(this).show());chip(c,"左转",false,()->op("rotate",args("degrees",-90)));chip(c,"右转",false,()->op("rotate",args("degrees",90)));chip(c,"水平翻转",false,()->op("flip",args()));chip(c,"垂直翻转",false,()->op("flip",args("vertical",true)));chip(c,"尺寸",false,this::resize);chip(c,"还原",false,()->op("reset",args()));if(tool.equals("crop")){LinearLayout row=scroll(controls);chip(row,"应用裁剪",false,()->{RectF q=stage.crop;if(q==null)return;op("crop",args("x",q.left,"y",q.top,"width",q.width(),"height",q.height()));tool="";stage.crop=null;stage.reset();pages();refresh();});for(String ratio:new String[]{"1:1","4:5","16:9"})chip(row,ratio,false,()->stage.aspect(ratio));}}
             case "抠图" -> {chip(c,"一键抠图",false,()->op("cutout",args()));chip(c,"证件照·换底",false,this::portrait);chip(c,"精细抠图",false,this::cutOptions);chip(c,"AI 背景虚化",false,()->op("subject_effect",args("effect","blur")));chip(c,"AI 主体彩色",false,()->op("subject_effect",args("effect","mono")));chip(c,"AI 聚光",false,()->op("subject_effect",args("effect","dim")));chip(c,"擦除边缘",tool.equals("brush")&&brush.equals("erase"),()->brush("erase"));chip(c,"恢复边缘",tool.equals("brush")&&brush.equals("restore"),()->brush("restore"));chip(c,"纯色背景",false,()->color("背景颜色",s->op("background",args("color",s))));chip(c,"图片背景",false,()->pick(2));}
             case "画笔" -> {chip(c,"消除杂物",tool.equals("brush")&&brush.equals("heal"),()->brush("heal"));chip(c,"仿制图章",stamping(),()->brush("stamp"));chip(c,"细线消除",tool.equals("brush")&&brush.equals("line"),()->brush("line"));chip(c,"涂鸦",tool.equals("brush")&&brush.equals("draw"),()->brush("draw"));chip(c,"局部马赛克",tool.equals("brush")&&brush.equals("mosaic"),()->brush("mosaic"));chip(c,"局部擦除",tool.equals("brush")&&brush.equals("erase"),()->brush("erase"));chip(c,"笔色",false,()->color("画笔颜色",s->tint=s));}
@@ -518,6 +555,7 @@ public final class Main extends Activity {
                 });
             });
             toggle.setContentDescription(toggle.getText()+name);append(row,toggle,6,0);
+            LayerActions.add(this,body,d,l,position,layers.size(),version);
         }
         show(d);
     }
@@ -799,6 +837,20 @@ public final class Main extends Activity {
         d.setOnDismissListener(v->{render.revision++;body.removeCallbacks(render);});
         show(d).getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->reset.run());
     }
+    void precise(SeekBar slider,String name,int low,int high){
+        LinearLayout body=line(true);pad(body,20,8,20,8);
+        EditText input=new EditText(this);input.setSingleLine();input.setTextColor(TEXT);input.setMinHeight(dp(TOUCH));
+        input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER|(low<0?android.text.InputType.TYPE_NUMBER_FLAG_SIGNED:0));
+        input.setText(String.valueOf(slider.getProgress()+low));input.setSelectAllOnFocus(true);
+        input.setBackground(Ui.shape(this,INFRA,12,INPUT_EDGE));pad(input,12,6,12,6);body.addView(input);
+        String range="请输入 "+low+" 至 "+high+" 的整数";input.setContentDescription(name+"，"+range);body.addView(label(range,13,DIM));
+        AlertDialog d=show(dialog().setTitle(name).setView(body).setNegativeButton("取消",null).setPositiveButton("确定",null).create());
+        d.getButton(-1).setOnClickListener(v->{
+            try{int n=Integer.parseInt(input.getText().toString());if(n<low||n>high)throw new NumberFormatException();slider.setProgress(n-low);d.dismiss();}
+            catch(NumberFormatException e){input.setError(range);}
+        });
+        input.requestFocus();input.selectAll();
+    }
     void slider(String name,int low,int high,int initial,boolean filter,String key){
         if(!hasIdleCanvas())return;
         Bitmap original=ed.image();int version=ed.version;
@@ -808,10 +860,29 @@ public final class Main extends Activity {
         float k=Math.min(1f,360f/Math.max(original.getWidth(),original.getHeight()));
         Bitmap source=Bitmap.createScaledBitmap(original,Math.max(1,Math.round(k*original.getWidth())),Math.max(1,Math.round(k*original.getHeight())),true);
         image.setImageBitmap(source);l.addView(image,new LinearLayout.LayoutParams(-1,dp(getResources().getConfiguration().screenHeightDp<530?104:168)));gap(l,10);
-        LinearLayout values=line(false);values.addView(label("当前数值",13,DIM),new LinearLayout.LayoutParams(0,-2,1));
-        TextView val=label(""+initial,20,MINT);val.setFontFeatureSettings("tnum");values.addView(val);l.addView(values);
+
         SeekBar slider=new SeekBar(this);slider.setMax(high-low);slider.setProgress(initial-low);slider.setKeyProgressIncrement(1);
         slider.setProgressTintList(ColorStateList.valueOf(MINT));slider.setProgressBackgroundTintList(ColorStateList.valueOf(INPUT_EDGE));slider.setThumbTintList(ColorStateList.valueOf(MINT));
+        LinearLayout values=line(false);
+        TextView val=action(""+initial,false,()->precise(slider,name,low,high));
+        val.setTextSize(18);val.setTextColor(MINT);val.setFontFeatureSettings("tnum");val.setTooltipText("输入数值");
+        append(values,action("−",null,"减一",false,()->slider.incrementProgressBy(-1)),0,0);
+        append(values,val,6,1);append(values,action("+",null,"加一",false,()->slider.incrementProgressBy(1)),6,0);
+        append(values,action("归零",false,()->slider.setProgress(-low)),6,0);l.addView(values);
+        l.addView(label("点数字输入，双击滑杆归零",12,DIM));
+        boolean[] doubleTapFlag={false};
+        android.view.GestureDetector taps=new android.view.GestureDetector(this,new android.view.GestureDetector.SimpleOnGestureListener(){
+            public boolean onDown(MotionEvent e){return true;}
+            public boolean onDoubleTap(MotionEvent e){doubleTapFlag[0]=true;slider.setProgress(-low);return true;}
+        });
+        slider.setOnTouchListener(new View.OnTouchListener(){
+            boolean reset;
+            public boolean onTouch(View v,MotionEvent e){
+                if(e.getActionMasked()==MotionEvent.ACTION_DOWN)reset=false;
+                if(taps.onTouchEvent(e)&&e.getActionMasked()==MotionEvent.ACTION_DOWN&&doubleTapFlag[0])reset=true;
+                doubleTapFlag[0]=false;return reset;
+            }
+        });
         slider.setContentDescription(name+"，数值范围 "+low+" 至 "+high);l.addView(slider,new LinearLayout.LayoutParams(-1,dp(TOUCH)));
         TextView hint=label("预览为缩略图，应用后才会修改画布。",13,DIM);l.addView(hint);
         AlertDialog d=dialog().setTitle(name).setView(verticalScroll(l)).setNegativeButton("取消",null).setPositiveButton("应用",(v,w)->{

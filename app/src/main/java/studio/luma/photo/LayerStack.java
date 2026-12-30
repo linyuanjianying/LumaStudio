@@ -16,13 +16,28 @@ record LayerStack(Bitmap base,List<PhotoLayer> layers) {
         var result=new ArrayList<>(layers);result.add(layer);
         return checked(result);
     }
+    LayerStack duplicate(int id,int nextId){
+        int i=find(id);
+        if(layers.size()>=LIMIT)throw new IllegalStateException("最多添加 8 个图片图层");
+        var result=new ArrayList<>(layers);result.add(i+1,layers.get(i).copyWithId(nextId));
+        return checked(result);
+    }
+    LayerStack remove(int id){
+        int i=find(id);
+        var result=new ArrayList<>(layers);result.remove(i);
+        return new LayerStack(base,result);
+    }
     private LayerStack checked(List<PhotoLayer> result){
-        long bytes=base.getAllocationByteCount();var seen=new IdentityHashMap<Bitmap,Boolean>();seen.put(base,true);
+        long bytes=base.getAllocationByteCount(),projectBytes=4L*base.getWidth()*base.getHeight();
+        var seen=new IdentityHashMap<Bitmap,Boolean>();seen.put(base,true);
         for(PhotoLayer l:result){
             if(seen.put(l.source(),true)==null)bytes+=l.source().getAllocationByteCount();
             if(l.mask()!=null&&seen.put(l.mask(),true)==null)bytes+=l.mask().getAllocationByteCount();
+            // Project v1 stores separate source and mask pixels for every layer.
+            projectBytes+=4L*l.source().getWidth()*l.source().getHeight();
+            if(l.mask()!=null)projectBytes+=(long)((l.mask().getWidth()+3)&~3)*l.mask().getHeight();
         }
-        if(bytes>144_000_000L)throw new IllegalStateException("素材和蒙版总量过大，请缩小图片后重试");
+        if(Math.max(bytes,projectBytes)>144_000_000L)throw new IllegalStateException("素材和蒙版总量过大，请缩小图片后重试");
         return new LayerStack(base,result);
     }
     private int find(int id){

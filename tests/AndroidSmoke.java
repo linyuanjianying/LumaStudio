@@ -340,7 +340,65 @@ public final class AndroidSmoke {
         }
         System.out.println(java.util.Base64.getEncoder().encodeToString(digest.digest()));
     }
+    static void layerActions(Editor ed)throws Exception {
+        Bitmap base=Bitmap.createBitmap(32,32,Bitmap.Config.ARGB_8888);base.eraseColor(Color.WHITE);
+        Bitmap red=Editor.copy(base);red.eraseColor(Color.RED);
+        Bitmap blue=Editor.copy(base);blue.eraseColor(Color.BLUE);
+        ed.open(base);
+        ed.addLayer(red,args());int bottom=ed.current.layer().id();
+        ed.addLayer(blue,args("scale",.8,"x",.52,"y",.53,"rotation",17,"opacity",.63,"blend","multiply","visible",false));
+        int top=ed.current.layer().id();
+        ed.apply("layer_mask",args("layer_id",top,"mode","hide","points",new JSONArray("[[0.5,0.5]]")));
+        ed.apply("layer_configure",args("layer_id",top,"index",1));
+        Editor.Frame before=ed.current;PhotoLayer src=before.stack().layers().get(0);int history=ed.backward;
+        check(src.mask()!=null);
+        ed.apply("layer_duplicate",args("layer_id",top));
+        Editor.Frame duplicated=ed.current;PhotoLayer copy=duplicated.stack().layers().get(1);int id=copy.id();
+        check(id>top&&ed.backward==history+1&&copy.source()==src.source()&&copy.mask()==src.mask());
+        check(copy.x()==.52&&copy.y()==.53&&copy.scale()==.8&&copy.rotation()==17&&copy.opacity()==.63);
+        check(!copy.visible()&&copy.blend().equals("multiply"));
+        check(duplicated.stack().layers().equals(java.util.List.of(src,copy,before.layer())));
+        ed.move(true);check(ed.current==before);ed.move(false);check(ed.current==duplicated);
+        var file=new java.io.ByteArrayOutputStream();Project.write(ed,file);
+        var reopened=Project.read(new java.io.ByteArrayInputStream(file.toByteArray()));
+        check(reopened.frame().stack().layers().get(1).id()==id&&reopened.frame().image().sameAs(duplicated.image()));
+        ed.apply("layer_mask",args("layer_id",id,"mode","clear"));
+        check(ed.current.stack().layers().get(1).mask()==null&&ed.current.stack().layers().get(0).mask()==src.mask());
+        ed.move(true);check(ed.current==duplicated);
+        ed.apply("layer_delete",args("layer_id",id));check(ed.current.stack().equals(before.stack()));
+        ed.apply("layer_delete",args("layer_id",top));
+        ed.addLayer(blue,args());int blueId=ed.current.layer().id();check(blueId>id);
+        Editor.Frame redBelow=ed.current;check(ed.image().getPixel(16,16)==Color.BLUE);
+        ed.apply("layer_configure",args("layer_id",bottom,"index",2));
+        Editor.Frame redAbove=ed.current;check(ed.image().getPixel(16,16)==Color.RED);
+        ed.move(true);check(ed.current==redBelow);ed.move(false);check(ed.current==redAbove);
+        ed.apply("layer_configure",args("layer_id",bottom,"index",1));
+        check(ed.current.stack().equals(redBelow.stack())&&ed.image().getPixel(16,16)==Color.BLUE);
+        ed.move(true);check(ed.current==redAbove);
+        ed.apply("layer_delete",args("layer_id",bottom));
+        Editor.Frame onlyBlue=ed.current;
+        check(onlyBlue.stack().layers().size()==1&&onlyBlue.layer().id()==blueId&&ed.image().getPixel(16,16)==Color.BLUE);
+        ed.move(true);check(ed.current==redAbove);ed.move(false);check(ed.current==onlyBlue);
+        ed.apply("layer_delete",args("layer_id",blueId));
+        Editor.Frame empty=ed.current;check(empty.stack()==null&&ed.image()==base);
+        ed.move(true);check(ed.current==onlyBlue);ed.move(false);check(ed.current==empty);
+        ed.move(true);int v=ed.version;
+        for(String op:new String[]{"layer_duplicate","layer_delete"}){
+            for(JSONObject bad:new JSONObject[]{args(),args("layer_id",bottom),args("layer_id",1.5)}){
+                try{ed.apply(op,bad);throw new AssertionError();}catch(IllegalArgumentException expected){}
+            }
+        }
+        check(ed.current==onlyBlue&&ed.version==v&&ed.forward==1);
+        for(int i=1;i<LayerStack.LIMIT;i++)ed.apply("layer_duplicate",args("layer_id",blueId));
+        var full=ed.current;v=ed.version;
+        try{ed.apply("layer_duplicate",args("layer_id",blueId));throw new AssertionError();}catch(IllegalStateException expected){}
+        check(ed.current==full&&ed.version==v);
+        System.out.println("PASS layer actions: copy, independent mask edits, move, delete, undo/redo and limits");
+    }
     static void run(String[] argv)throws Exception {
+        if(argv.length==1&&argv[0].equals("--layer-actions")){
+            layerActions(new Editor(new ContextWrapper(null){@Override public Context getApplicationContext(){return this;}}));return;
+        }
         if(argv.length==1&&argv[0].equals("--strips")){stripCheck();return;}
         if(argv.length==2&&argv[0].equals("--batch")){batch(new java.io.File(argv[1]));return;}
         if(argv.length==2&&argv[0].equals("--presets")){presets(new java.io.File(argv[1]));return;}
@@ -358,6 +416,7 @@ public final class AndroidSmoke {
         perspective(editor,bridge);
         level(editor,bridge);
         stamp(editor,bridge);
+        layerActions(editor);
         Bitmap b=Bitmap.createBitmap(200,150,Bitmap.Config.ARGB_8888);b.eraseColor(0xff558877);b.setHasAlpha(false);
         for(int y=0;y<150;y++)b.setPixel(100,y,Color.RED);editor.open(b);
         Bitmap tones=Bitmap.createBitmap(2,1,Bitmap.Config.ARGB_8888);

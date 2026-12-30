@@ -15,6 +15,7 @@ record PhotoLayer(int id,Bitmap source,double x,double y,double scale,double rot
         Studio.check(java.util.Arrays.asList(MODES).contains(mode),"未知混合模式");
         return new PhotoLayer(id,source,num(a,"x",x,0,1),num(a,"y",y,0,1),num(a,"scale",scale,.01,4),num(a,"rotation",rotation,-360,360),num(a,"opacity",opacity,0,1),mode,a.has("visible")?a.getBoolean("visible"):visible,mask);
     }
+    PhotoLayer copyWithId(int nextId){return new PhotoLayer(nextId,source,x,y,scale,rotation,opacity,blend,visible,mask);}
     PhotoLayer withMask(Bitmap next){return new PhotoLayer(id,source,x,y,scale,rotation,opacity,blend,visible,next);}
     void drawSource(Canvas c,RectF rect,Paint composite){
         if(mask==null){c.drawBitmap(source,null,rect,composite);return;}
