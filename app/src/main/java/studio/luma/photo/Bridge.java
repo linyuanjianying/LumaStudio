@@ -48,7 +48,7 @@ final class Bridge implements McpServer.Handler {
             .put(def("add_image","将已上传图片叠加到当前画布中央，保留透明度，操作可撤销。",Editor.args("image_id",imageId),"image_id"))
             .put(def("replace_background","用已上传图片填充当前画布底层，居中裁切铺满。请先抠图或擦除以露出背景，操作可撤销。",Editor.args("image_id",imageId),"image_id"))
             .put(def("get_result","只读获取当前成品预览（与 finish 同格式和尺寸上限），返回标准 MCP 图片内容。不保存、不改变画布、不更新悬浮预览。",Editor.args()))
-            .put(def("adjust","调色。hue 色相±180度，levels 色阶收紧或压缩，gamma 中间调，bulge 鼓包或收缩，twirl 旋涡，均用 -100 至 100。透明前景右下投影 drop_shadow 及 sharpen blur smooth vignette grain 仅 0–100。",Editor.args("key",titles(Editor.ADJ),"value",range("number",-100,100)),"key","value"))
+            .put(def("adjust","调色。whites 白场、blacks 黑场、clarity 局部清晰度、dehaze 正去雾负加雾、vibrance 自然饱和、hue 色相±180度，levels 色阶收紧或压缩，gamma 中间调，bulge 鼓包或收缩，twirl 旋涡，均用 -100 至 100。透明前景右下投影 drop_shadow 及 sharpen blur smooth vignette grain 仅 0–100。",Editor.args("key",titles(Editor.ADJ),"value",range("number",-100,100)),"key","value"))
             .put(def("filter","对当前画布应用滤镜；auto 为自动增强。",Editor.args("key",titles(Editor.FILTER),"strength",positive),"key"))
             .put(def("cutout","使用内置模型对当前画布离线去背景，保留透明度。全部修改完成后调用 finish 一次，返回成品并更新映简悬浮窗。",Editor.args("threshold",range("number",.05,.95),"feather",coord)))
             .put(def("background","在当前图像后填充颜色；请先抠图以露出背景。color 采用 #RRGGBB 或 #AARRGGBB。",Editor.args("color",rgb),"color"))
@@ -69,10 +69,51 @@ final class Bridge implements McpServer.Handler {
             JSONObject t=catalog.getJSONObject(i);if(!name.equals(t.optString("name")))continue;
             JSONObject definition=t.getJSONObject("inputSchema");JSONArray req=definition.getJSONArray("required");
             for(int j=0;j<req.length();j++)if(a.isNull(req.getString(j)))throw new IllegalArgumentException("缺少参数："+req.getString(j));
-            for(var keys=a.keys();keys.hasNext();){String k=keys.next();JSONObject spec=definition.getJSONObject("properties").optJSONObject(k);if(spec==null)throw new IllegalArgumentException("未知参数："+k);String type=spec.getString("type");Object value=a.get(k);if(!(switch(type){case "string" -> value instanceof String;case "boolean" -> value instanceof Boolean;case "array" -> value instanceof JSONArray;default -> value instanceof Number;}))throw new IllegalArgumentException("参数类型错误："+k);}
+            for(var keys=a.keys();keys.hasNext();) {
+                String k=keys.next();
+                JSONObject spec=definition.getJSONObject("properties").optJSONObject(k);
+                if(spec==null)throw new IllegalArgumentException("未知参数："+k);
+                validate(k,a.get(k),spec);
+            }
             return run.execute(name,a);
         }
         return null;
+    }
+    private static void validate(String key,Object value,JSONObject spec)throws JSONException {
+        String type=spec.getString("type");
+        if(value instanceof Number n && (type.equals("number") || type.equals("integer"))) {
+            double x=n.doubleValue();
+            double min=spec.optDouble("minimum",-Double.MAX_VALUE),max=spec.optDouble("maximum",Double.MAX_VALUE);
+            if(!Double.isFinite(x)||x<min||x>max)
+                throw new IllegalArgumentException(key+" 应在 "+min+" 到 "+max+" 之间");
+            if(type.equals("integer") && x!=Math.rint(x))throw new IllegalArgumentException(key+" 必须是整数");
+        } else if(value instanceof String str && type.equals("string")) {
+            JSONArray choices=spec.optJSONArray("enum");
+            if(choices!=null) {
+                for(int i=0;i<choices.length();i++)if(str.equals(choices.getString(i)))return;
+                throw new IllegalArgumentException(key+" 请选用："+choices.join("、").replace("\"",""));
+            }
+            int min=spec.optInt("minLength",0),max=spec.optInt("maxLength",Integer.MAX_VALUE);
+            int length=str.codePointCount(0,str.length());
+            if(length<min||length>max)throw new IllegalArgumentException(key+" 长度应为 "+min+"–"+max+" 个字符");
+        } else if(value instanceof JSONArray arr && type.equals("array")) {
+            int min=spec.optInt("minItems",0),max=spec.optInt("maxItems",Integer.MAX_VALUE);
+            if(arr.length()<min||arr.length()>max)throw new IllegalArgumentException(key+" 需要 "+min+"–"+max+" 项");
+            JSONObject item=spec.optJSONObject("items");
+            if(item!=null)for(int i=0;i<arr.length();i++)validate(key+"["+i+"]",arr.get(i),item);
+        } else if(value instanceof JSONObject obj && type.equals("object")) {
+            JSONArray required=spec.getJSONArray("required");
+            for(int i=0;i<required.length();i++)if(obj.isNull(required.getString(i)))
+                throw new IllegalArgumentException(key+" 缺少参数："+required.getString(i));
+            for(var keys=obj.keys();keys.hasNext();) {
+                String field=keys.next();
+                JSONObject child=spec.getJSONObject("properties").optJSONObject(field);
+                if(child==null)throw new IllegalArgumentException(key+" 未知参数："+field);
+                validate(key+"."+field,obj.get(field),child);
+            }
+        } else if(!(value instanceof Boolean && type.equals("boolean"))) {
+            throw new IllegalArgumentException("参数类型错误："+key+"，应为 "+type);
+        }
     }
     static JSONObject text(JSONObject j){return Editor.args("content",new JSONArray().put(Editor.args("type","text","text",j.toString())),"structuredContent",j);}
     static JSONObject preview(Bitmap bitmap){return Editor.args("content",new JSONArray().put(image(bitmap,400,false)));}

@@ -8,8 +8,15 @@ public final class Effects {
     private static final long MAX_PIXELS = 12_000_000L;
     private Effects() {}
 
+    static int minimum(String key) {
+        return switch(key) {
+            case "sharpen", "blur", "smooth", "vignette", "grain", "drop_shadow" -> 0;
+            default -> -100;
+        };
+    }
+
     public static Bitmap adjust(Bitmap src, String key, float value) {
-        requireBitmap(src); if (ExtraEffects.supports(key)) {checkPixels(src); range(value,"drop_shadow".equals(key)?0f:-100f,100f,"调节值"); return ExtraEffects.render(src,key,value/100f);} requireAdjustKey(key); range(value, ("sharpen blur smooth vignette grain".contains(key)?0f:-100f), 100f, "调节值"); checkPixels(src);
+        requireBitmap(src); if (ExtraEffects.supports(key)) {checkPixels(src); range(value,minimum(key),100f,"调节值"); return ExtraEffects.render(src,key,value/100f);} requireAdjustKey(key); range(value, minimum(key), 100f, "调节值"); checkPixels(src);
         final int w = src.getWidth(), h = src.getHeight();
         final int[] in = pixels(src, w, h), out = new int[in.length];
         if (isSimple(key)) {
@@ -62,7 +69,12 @@ public final class Effects {
 
     private static void transformAdjust(int[] in, int[] out, String key, float v,int currentWidth,int currentHeight) {
         boolean spatial=key.equals("blur")||key.equals("smooth")||key.equals("sharpen");
-        if(spatial){
+        boolean clarity = key.equals("clarity");
+        boolean dehaze = key.equals("dehaze");
+        if (clarity || dehaze) {
+            int radius = Math.max(1, Math.round(Math.min(currentWidth,currentHeight) / (clarity ? 60f : 30f)));
+            box(in,out,currentWidth,currentHeight,radius);
+        } else if(spatial){
             int rad=key.equals("sharpen")?1:Math.max(1,Math.round(Math.min(currentWidth,currentHeight)*v/55));
             box(in,out,currentWidth,currentHeight,rad);
         }
@@ -77,11 +89,38 @@ public final class Effects {
                 r += v * 75f; g += v * 2f; b -= v * 75f;
             } else if ("tint".equals(key)) {
                 r -= v * 10f; g += v * 75f; b -= v * 10f;
-            } else if ("highlights".equals(key) || "shadows".equals(key)) {
+            } else if ("highlights".equals(key) || "shadows".equals(key)
+                    || "whites".equals(key) || "blacks".equals(key)) {
                 final float l = (.299f * r0 + .587f * g0 + .114f * b0) / 255f;
-                final float m = "highlights".equals(key) ? smooth(.45f, 1f, l) : 1f - smooth(0f, .55f, l);
-                r += v * 105f * m; g += v * 105f * m; b += v * 105f * m;
-             } else if(spatial){
+                final float m;
+                if ("highlights".equals(key) || "whites".equals(key)) {
+                    m = smooth("whites".equals(key) ? .62f : .45f, 1f, l);
+                } else {
+                    m = 1f - smooth(0f, "blacks".equals(key) ? .38f : .55f, l);
+                }
+                final float amount = ("whites".equals(key) || "blacks".equals(key)) ? 135f : 105f;
+                r += v * amount * m; g += v * amount * m; b += v * amount * m;
+            } else if ("vibrance".equals(key)) {
+                // Protect already-saturated pixels, as opposed to linear saturation.
+                final float y = .299f * r0 + .587f * g0 + .114f * b0;
+                final float sat = (Math.max(r0, Math.max(g0, b0)) - Math.min(r0, Math.min(g0, b0))) / 255f;
+                final float f = 1f + v * (1f - sat) * .9f;
+                r = y + (r0 - y) * f; g = y + (g0 - y) * f; b = y + (b0 - y) * f;
+            } else if ((clarity || dehaze) && (out[i] >>> 24) != 0) {
+                int q = out[i];
+                float qr = q >> 16 & 255, qg = q >> 8 & 255, qb = q & 255;
+                if (clarity) {
+                    // Boost luminance detail without amplifying chroma noise.
+                    float detail = .299f*(r0-qr) + .587f*(g0-qg) + .114f*(b0-qb);
+                    float delta = v * detail * .9f / (1f + Math.abs(detail)/40f);
+                    r += delta; g += delta; b += delta;
+                } else {
+                    // Approximate white veiling light; cap the gain in bright skies.
+                    float veil = Math.min(qr,Math.min(qg,qb)) / 255f;
+                    float gain = v > 0 ? 1f/(1f-.48f*v*veil) : 1f+.35f*v;
+                    r = 255-(255-r)*gain; g = 255-(255-g)*gain; b = 255-(255-b)*gain;
+                }
+            } else if(spatial){
                 int q=out[i];float dr=(q>>16&255)-r,dg=(q>>8&255)-g,db=(q&255)-b;
                 float f=key.equals("sharpen")?-v*2:key.equals("smooth")?v*1.3f/(1+(dr*dr+dg*dg+db*db)/1800):Math.min(1,v*6);
                 if((q>>>24)>0){r+=dr*f;g+=dg*f;b+=db*f;}
@@ -152,6 +191,6 @@ public final class Effects {
     private static void requireBitmap(Bitmap b) { if (b == null) throw new IllegalArgumentException("源图片不能为空"); if (b.isRecycled()) throw new IllegalArgumentException("源图片已被回收"); if (b.getWidth() <= 0 || b.getHeight() <= 0) throw new IllegalArgumentException("源图片尺寸无效"); }
     private static void checkPixels(Bitmap b) { if ((long) b.getWidth() * b.getHeight() > MAX_PIXELS) throw new IllegalArgumentException("图片像素数不能超过1200万"); }
     private static void range(float x, float a, float b, String n) { if (!Float.isFinite(x) || x < a || x > b) throw new IllegalArgumentException(n + "必须在" + a + "到" + b + "之间"); }
-    private static void requireAdjustKey(String k) { if (k == null || !("brightness".equals(k)||"contrast".equals(k)||"saturation".equals(k)||"temperature".equals(k)||"tint".equals(k)||"highlights".equals(k)||"shadows".equals(k)||"exposure".equals(k)||"sharpen".equals(k)||"blur".equals(k)||"smooth".equals(k)||"vignette".equals(k)||"grain".equals(k))) throw new IllegalArgumentException("未知调节参数: " + k); }
+    private static void requireAdjustKey(String k) { if (k == null || !("brightness".equals(k)||"contrast".equals(k)||"saturation".equals(k)||"temperature".equals(k)||"tint".equals(k)||"highlights".equals(k)||"shadows".equals(k)||"exposure".equals(k)||"whites".equals(k)||"blacks".equals(k)||"clarity".equals(k)||"dehaze".equals(k)||"vibrance".equals(k)||"sharpen".equals(k)||"blur".equals(k)||"smooth".equals(k)||"vignette".equals(k)||"grain".equals(k))) throw new IllegalArgumentException("未知调节参数: " + k); }
     private static void requireFilterKey(String k) { if (k == null || !("auto".equals(k)||"mono".equals(k)||"noir".equals(k)||"film".equals(k)||"warm".equals(k)||"cool".equals(k)||"pastel".equals(k)||"vintage".equals(k))) throw new IllegalArgumentException("未知滤镜: " + k); }
 }

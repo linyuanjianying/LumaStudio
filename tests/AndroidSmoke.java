@@ -41,6 +41,39 @@ public final class AndroidSmoke {
         check(bridge.tools().length()==38);
         Bitmap b=Bitmap.createBitmap(200,150,Bitmap.Config.ARGB_8888);b.eraseColor(0xff558877);b.setHasAlpha(false);
         for(int y=0;y<150;y++)b.setPixel(100,y,Color.RED);editor.open(b);
+        Bridge guard=new Bridge((name,a)->{throw new AssertionError("invalid input reached editor");});
+        for(JSONObject bad:new JSONObject[]{args("key","unknown","value",1),args("key","clarity","value",101)}) {
+            try{guard.call("adjust",bad);throw new AssertionError();}catch(IllegalArgumentException expected){}
+        }
+        try{guard.call("stroke",args("points",new JSONArray("[[0,1,2]]")));throw new AssertionError();}
+        catch(IllegalArgumentException expected){check(expected.getMessage().contains("points[0]"));}
+        try{guard.call("export",args("quality",75.5));throw new AssertionError();}catch(IllegalArgumentException expected){}
+        System.out.println("PASS preflight enum, range, coordinates, integer");
+        Bitmap chart=Bitmap.createBitmap(100,100,Bitmap.Config.ARGB_8888);
+        chart.eraseColor(0xff888888);
+        chart.setPixel(0,0,0x80555555);
+        chart.setPixel(40,50,0xffdddddd);
+        chart.setPixel(41,50,0xff333333);
+        chart.setPixel(42,50,0xff996655);
+        editor.open(chart);
+        for(String key:new String[]{"whites","blacks","clarity","dehaze","vibrance"}) {
+            int x=key.equals("blacks")?41:key.equals("vibrance")?42:40;
+            int original=Color.red(chart.getPixel(x,50));
+            for(int v:new int[]{-60,0,60}) {
+                bridge.call("adjust",args("key",key,"value",v));
+                int delta=Color.red(editor.image().getPixel(x,50))-original;
+                check(Integer.signum(delta)==Integer.signum(key.equals("dehaze")?-v:v));
+                check(Color.alpha(editor.image().getPixel(0,0))==128);
+                if(key.equals("clarity"))check(editor.image().getPixel(80,80)==0xff888888);
+                bridge.call("undo",args());check(editor.image()==chart);
+            }
+            bridge.call("local_adjust",args("key",key,"value",60,"x",.25,"y",.25,"width",.5,"height",.5));
+            check(editor.image().getPixel(x,50)!=chart.getPixel(x,50));
+            check(editor.image().getPixel(0,0)==chart.getPixel(0,0));
+            bridge.call("undo",args());
+        }
+        System.out.println("PASS five adjustments: signed/zero, alpha, selection, undo");
+        editor.open(b);
         bridge.call("retouch",args("mode","line","points",new JSONArray("[[0.5,0],[0.5,1]]"),"size",.03));
         check(editor.image().getPixel(100,70)==0xff558877);bridge.call("undo",args());check(editor.image()==b);bridge.call("redo",args());
         JSONArray dot=new JSONArray("[[0.5,0.5]]");

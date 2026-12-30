@@ -292,7 +292,13 @@ public final class Main extends Activity {
         LinearLayout c=scroll(controls);
         c.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{View parent=(View)v.getParent();tip.setVisibility(r-l>parent.getWidth()-dp(28)?View.VISIBLE:View.GONE);});
         switch(tab){
-            case "调色" -> {String[] titles={"亮度","对比","饱和","色温","色调","高光","阴影","曝光","锐化","模糊","柔化","暗角","颗粒","色相","色阶","中间调","鼓包与收缩","旋涡","透明前景投影"};for(int i=0;i<titles.length;i++){final int j=i;chip(c,titles[i],false,()->slider(titles[j],j<8||j>=13&&j<18?-100:0,100,j<8||j>=13&&j<18?0:35,false,Editor.ADJ[j]));}}
+            case "调色" -> {String[] titles={"亮度","对比","饱和","色温","色调","高光","阴影","曝光","锐化","模糊","柔化","暗角","颗粒","色相","色阶","中间调","鼓包与收缩","旋涡","透明前景投影","白色色阶","黑色色阶","清晰度","去雾","自然饱和"};
+                for(int i=0;i<titles.length;i++) {
+                    String title=titles[i], key=Editor.ADJ[i];
+                    int low=Effects.minimum(key);
+                    chip(c,title,false,()->slider(title,low,100,low==0?35:0,false,key));
+                }
+            }
             case "滤镜" -> {String[] titles={"自动增强","黑白","高反差","胶片","暖阳","冷调","柔彩","复古"};for(int i=0;i<titles.length;i++){final int j=i;chip(c,titles[i],false,()->slider(titles[j]+" · 强度",0,100,100,true,Editor.FILTER[j]));}}
             case "变换" -> {chip(c,"裁剪",tool.equals("crop"),()->{tool="crop";stage.crop=new RectF(.12f,.12f,.88f,.88f);pages();refresh();});chip(c,"左转",false,()->op("rotate",args("degrees",-90)));chip(c,"右转",false,()->op("rotate",args("degrees",90)));chip(c,"水平翻转",false,()->op("flip",args()));chip(c,"垂直翻转",false,()->op("flip",args("vertical",true)));chip(c,"尺寸",false,this::resize);chip(c,"还原",false,()->op("reset",args()));if(tool.equals("crop")){LinearLayout row=scroll(controls);chip(row,"应用裁剪",false,()->{RectF q=stage.crop;if(q==null)return;op("crop",args("x",q.left,"y",q.top,"width",q.width(),"height",q.height()));tool="";stage.crop=null;stage.reset();pages();refresh();});for(String ratio:new String[]{"1:1","4:5","16:9"})chip(row,ratio,false,()->stage.aspect(ratio));}}
             case "抠图" -> {chip(c,"一键抠图",false,()->op("cutout",args()));chip(c,"证件照·换底",false,this::portrait);chip(c,"精细抠图",false,this::cutOptions);chip(c,"AI 背景虚化",false,()->op("subject_effect",args("effect","blur")));chip(c,"AI 主体彩色",false,()->op("subject_effect",args("effect","mono")));chip(c,"AI 聚光",false,()->op("subject_effect",args("effect","dim")));chip(c,"擦除边缘",tool.equals("brush")&&brush.equals("erase"),()->brush("erase"));chip(c,"恢复边缘",tool.equals("brush")&&brush.equals("restore"),()->brush("restore"));chip(c,"纯色背景",false,()->color("背景颜色",s->op("background",args("color",s))));chip(c,"图片背景",false,()->pick(2));}

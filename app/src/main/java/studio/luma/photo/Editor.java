@@ -11,7 +11,7 @@ import org.json.*;
 
 /** Editor state; all mutations run on the same serial worker. */
 final class Editor {
-    static final String[] ADJ={"brightness","contrast","saturation","temperature","tint","highlights","shadows","exposure","sharpen","blur","smooth","vignette","grain","hue","levels","gamma","bulge","twirl","drop_shadow"};
+    static final String[] ADJ={"brightness","contrast","saturation","temperature","tint","highlights","shadows","exposure","sharpen","blur","smooth","vignette","grain","hue","levels","gamma","bulge","twirl","drop_shadow","whites","blacks","clarity","dehaze","vibrance"};
     static final String[] FILTER={"auto","mono","noir","film","warm","cool","pastel","vintage"};
     static final Paint QUALITY=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
     final Context ctx;
@@ -136,7 +136,8 @@ final class Editor {
     }
     Uri export(String format,int quality) throws IOException {return exportBitmap(image(),format,quality);}
     Uri exportBitmap(Bitmap b,String format,int quality) throws IOException {
-        if(!format.equals("png")&&!format.equals("jpg"))throw new IllegalArgumentException("只支持 png 或 jpg");
+        if(!"png".equals(format)&&!"jpg".equals(format))throw new IllegalArgumentException("只支持 png 或 jpg");
+        if(quality<1||quality>100)throw new IllegalArgumentException("导出质量应为 1–100");
         Bitmap out=b;boolean png=format.equals("png");
         if(!png){out=blank(b);Canvas c=new Canvas(out);c.drawColor(Color.WHITE);c.drawBitmap(b,0,0,QUALITY);}
         Uri u=null;var resolver=ctx.getContentResolver();
@@ -145,7 +146,9 @@ final class Editor {
             u=resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,v);if(u==null)throw new IOException("无法创建相册文件");
             try(OutputStream s=resolver.openOutputStream(u)){if(s==null||!out.compress(png?Bitmap.CompressFormat.PNG:Bitmap.CompressFormat.JPEG,quality,s))throw new IOException("写入图片失败");}
             v.clear();v.put(MediaStore.Images.Media.IS_PENDING,0);if(resolver.update(u,v,null,null)<=0)throw new IOException("无法发布到相册");return u;
-        }catch(IOException|RuntimeException e){if(u!=null)resolver.delete(u,null,null);throw e;}finally{if(out!=b)out.recycle();}
+        }catch(IOException|RuntimeException e){
+            if(u!=null)try{resolver.delete(u,null,null);}catch(RuntimeException cleanup){e.addSuppressed(cleanup);}
+            throw e;}finally{if(out!=b)out.recycle();}
     }
     static JSONObject args(Object... kv){JSONObject j=new JSONObject();try{for(int i=0;i<kv.length;i+=2)j.put((String)kv[i],kv[i+1]);}catch(JSONException e){throw new IllegalArgumentException(e);}return j;}
     static double num(JSONObject a,String key,double fallback,double min,double max) throws JSONException {Object v=a.opt(key);if(v==null)return fallback;if(!(v instanceof Number n)||!Double.isFinite(n.doubleValue())||n.doubleValue()<min||n.doubleValue()>max)throw new IllegalArgumentException(key+" 必须在 "+min+"–"+max+" 之间");return n.doubleValue();}

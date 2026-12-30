@@ -398,7 +398,7 @@ final class McpServer implements Closeable {
     }
 
     private static JSONObject serverInfo() throws JSONException {
-        return new JSONObject().put("name", "LumaStudio").put("version", "1.7.1");
+        return new JSONObject().put("name", "LumaStudio").put("version", "1.8.0");
     }
 
     private static JSONObject envelope(Object id) throws JSONException {
