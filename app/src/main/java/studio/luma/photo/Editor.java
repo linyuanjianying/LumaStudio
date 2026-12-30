@@ -71,6 +71,7 @@ final class Editor {
             case "id_photo" -> {out=TouchUp.photo(ctx,b,a);restore=null;}
             case "draw_layers" -> out=Studio.draw(b,a.getJSONArray("layers"));
             case "subject_effect" -> out=Studio.subject(ctx,b,a);
+            case "wand_adjust" -> out=new Wand(b,a).render(b,a,false);
             case "repair","replace_text","local_adjust","lasso_adjust" -> out=Studio.patch(b,op,a);
             case "adjust" -> out=Effects.adjust(b,a.getString("key"),(float)num(a,"value",0,-100,100));
             case "hsl" -> out=Effects.hsl(b,a.getString("channel"),integer(a,"hue",0,-180,180),

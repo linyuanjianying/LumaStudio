@@ -56,11 +56,12 @@ public final class AndroidSmoke {
         try {
             server.start();
             check(rpc(token,"initialize",args("protocolVersion","2025-03-26")).has("serverInfo"));
-            check(rpc(token,"tools/list",args()).getJSONArray("tools").length()==41);
-            for(String name:new String[]{"curve","hsl","local_adjust","lasso_adjust"}){
+            check(rpc(token,"tools/list",args()).getJSONArray("tools").length()==42);
+            for(String name:new String[]{"curve","hsl","local_adjust","lasso_adjust","wand_adjust"}){
                 JSONObject a=switch(name){
                     case "curve" -> args("midtones",180);
                     case "hsl" -> args("channel","red","hue",10);
+                    case "wand_adjust" -> args("x",.5,"y",.5,"key","brightness","value",10,"tolerance",0);
                     case "lasso_adjust" -> args("points",new JSONArray("[[0.25,0.25],[0.75,0.25],[0.25,0.75]]"),"key","brightness","value",20);
                     default -> args("x",.25,"y",.25,"width",.5,"height",.5,"key","brightness","value",40,"feather",.25);
                 };
@@ -68,14 +69,14 @@ public final class AndroidSmoke {
             }
             check(Color.red(editor.image().getPixel(32,32))>Color.red(editor.image().getPixel(16,32)));
         }finally{server.close();}
-        System.out.println("PASS loopback MCP HTTP initialize, tools/list, curve, hsl, local_adjust, lasso_adjust");
+        System.out.println("PASS loopback MCP HTTP initialize, tools/list, curve, hsl, local_adjust, lasso_adjust, wand_adjust");
     }
     public static void main(String[] argv)throws Exception {
         if(argv.length==1&&argv[0].equals("--http")){http();return;}
         if(argv.length==2 && argv[0].equals("--cutout")){cutout(argv[1]);argv=new String[0];}
         Editor editor=new Editor(new ContextWrapper(null){@Override public Context getApplicationContext(){return this;}});
         Bridge bridge=new Bridge((name,a)->{editor.apply(name,a);return args();});
-        check(bridge.tools().length()==41);
+        check(bridge.tools().length()==42);
         Bitmap b=Bitmap.createBitmap(200,150,Bitmap.Config.ARGB_8888);b.eraseColor(0xff558877);b.setHasAlpha(false);
         for(int y=0;y<150;y++)b.setPixel(100,y,Color.RED);editor.open(b);
         Bitmap tones=Bitmap.createBitmap(2,1,Bitmap.Config.ARGB_8888);
@@ -124,6 +125,27 @@ public final class AndroidSmoke {
             check(editor.image().getPixel(0,0)==chart.getPixel(0,0));
             bridge.call("undo",args());
         }
+        Bitmap islands=Bitmap.createBitmap(17,11,Bitmap.Config.ARGB_8888);
+        islands.eraseColor(0xff404040);
+        for(int y=0;y<11;y++)islands.setPixel(8,y,0);
+        islands.setPixel(5,5,0xff504040);islands.setPixel(16,10,0x80404040);
+        editor.open(islands);
+        JSONObject wand=args("x",0,"y",0,"key","brightness","value",40,"tolerance",15);
+        bridge.call("wand_adjust",wand);
+        for(int y=0;y<11;y++)for(int x=0;x<17;x++)
+            check((editor.image().getPixel(x,y)!=islands.getPixel(x,y))==(x<8&&!(x==5&&y==5)));
+        bridge.call("undo",args());check(editor.image()==islands);
+        wand.put("tolerance",16).put("contiguous",false).put("feather",.3);
+        bridge.call("wand_adjust",wand);Bitmap global=editor.image();
+        check(global.getPixel(5,5)!=islands.getPixel(5,5)&&global.getPixel(8,5)==0);
+        check(Color.red(global.getPixel(12,5))>Color.red(global.getPixel(9,5))&&Color.red(global.getPixel(9,5))>64);
+        check(Color.alpha(global.getPixel(16,10))==128);
+        bridge.call("undo",args());wand.put("x",1).put("y",1).put("value",0);
+        bridge.call("wand_adjust",wand);check(editor.image()==islands&&editor.backward==0);
+        Bitmap overlay=new Wand(islands,wand).render(islands,wand,true);
+        check(overlay.getPixel(1,1)!=islands.getPixel(1,1)&&overlay.getPixel(8,5)==0);
+        wand.put("x",.5);try{bridge.call("wand_adjust",wand);throw new AssertionError();}catch(IllegalArgumentException expected){}
+        System.out.println("PASS wand connectivity, global, tolerance, transparent barrier, overlay, feather, undo and no-op");
         Bitmap flat=Bitmap.createBitmap(64,64,Bitmap.Config.ARGB_8888);
         flat.eraseColor(0x80646464);editor.open(flat);
         JSONObject patch=args("x",.25,"y",.25,"width",.5,"height",.5,"key","brightness","value",0,"feather",.25);
@@ -178,6 +200,6 @@ public final class AndroidSmoke {
         bridge.call("undo",args());check(editor.current.layer().opacity()==1);
         System.out.println("PASS layer editing");
         if(argv.length>0){var hit=editor.commons.search("sunset",3).getJSONObject(0);Bitmap asset=editor.commons.load(hit.getString("asset_id"));editor.addLayer(asset,args());System.out.println("PASS Commons "+asset.getWidth()+" x "+asset.getHeight());}
-        System.out.println("PASS Android Bridge 41 tools, retouch, matte, undo/redo, 9 photo combinations, line validation");
+        System.out.println("PASS Android Bridge 42 tools, retouch, matte, undo/redo, 9 photo combinations, line validation");
     }
 }

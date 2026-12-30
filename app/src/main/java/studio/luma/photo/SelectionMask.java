@@ -36,24 +36,27 @@ final class SelectionMask {
             for(int y=0;y<rh;y++)for(int x=0;x<rw;x++)if((pixels.get(y*stride+x)&255)>=128){distance[y*rw+x]=30000;any=true;}
             Studio.check(any,"请圈出有面积的区域");
         }finally{raster.recycle();}
-        if(feather>0){sweep(rw,rh,1);sweep(rw,rh,-1);}
+        if(feather>0)distances(distance,rw,rh);
+    }
+    static void distances(short[] distance,int w,int h){
+        sweep(distance,w,h,1);sweep(distance,w,h,-1);
     }
 
     // 3/4 chamfer distance. Treat the exterior of the bounding box as outside.
-    private void sweep(int w,int h,int dir){
+    private static void sweep(short[] distance,int w,int h,int dir){
         for(int row=0;row<h;row++){
             int y=dir==1?row:h-1-row;
             for(int col=0;col<w;col++){
                 int x=dir==1?col:w-1-col,i=y*w+x;
                 if(distance[i]==0)continue;
-                int d=Math.min(distance[i],neighbor(x-dir,y,w,h)+3);
-                d=Math.min(d,neighbor(x,y-dir,w,h)+3);
-                d=Math.min(d,neighbor(x-1,y-dir,w,h)+4);
-                distance[i]=(short)Math.min(d,neighbor(x+1,y-dir,w,h)+4);
+                int d=Math.min(distance[i],neighbor(distance,x-dir,y,w,h)+3);
+                d=Math.min(d,neighbor(distance,x,y-dir,w,h)+3);
+                d=Math.min(d,neighbor(distance,x-1,y-dir,w,h)+4);
+                distance[i]=(short)Math.min(d,neighbor(distance,x+1,y-dir,w,h)+4);
             }
         }
     }
-    private int neighbor(int x,int y,int w,int h){return x<0||x>=w||y<0||y>=h?0:distance[y*w+x];}
+    private static int neighbor(short[] distance,int x,int y,int w,int h){return x<0||x>=w||y<0||y>=h?0:distance[y*w+x];}
     float weight(int x,int y){
         int d=distance[y*bounds.width()+x];
         return d==0?0:feather==0?1:Math.min(1,(d/3f-.5f)/feather);
