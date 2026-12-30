@@ -107,6 +107,16 @@ final class Editor {
                 integer(a,"midtones",128,0,255),integer(a,"highlights",192,0,255));
             case "filter" -> out=Effects.filter(b,a.getString("key"),(float)num(a,"strength",100,0,100));
             case "cutout" -> {out=Cutout.run(ctx,b,(float)num(a,"threshold",.5,.05,.95),(float)num(a,"feather",.25,0,1));restore=b;}
+            case "straighten" -> {
+                if(!a.has("degrees")||(a.has("auto_crop")&&!(a.get("auto_crop") instanceof Boolean)))
+                    throw new IllegalArgumentException("请指定旋转角度，自动裁边需为布尔值");
+                double degrees=num(a,"degrees",0,-180,180);
+                if(degrees==0)return;
+                LevelFrame frame=new LevelFrame(b.getWidth(),b.getHeight(),degrees,a.optBoolean("auto_crop",true));
+                out=straighten(b,frame);
+                try{if(restore!=null)restore=straighten(restore,frame);}
+                catch(RuntimeException|OutOfMemoryError failure){out.recycle();throw failure;}
+            }
             case "rotate" -> {Matrix m=new Matrix();m.setRotate(integer(a,"degrees",90,-270,270));if(integer(a,"degrees",90,-270,270)%90!=0)throw new IllegalArgumentException("支持 90° 的整数倍");out=Bitmap.createBitmap(b,0,0,b.getWidth(),b.getHeight(),m,true);if(restore!=null)restore=Bitmap.createBitmap(restore,0,0,restore.getWidth(),restore.getHeight(),m,true);}
             case "flip" -> {Matrix m=new Matrix();boolean v=a.optBoolean("vertical");m.setScale(v?1:-1,v?-1:1);out=Bitmap.createBitmap(b,0,0,b.getWidth(),b.getHeight(),m,true);if(restore!=null)restore=Bitmap.createBitmap(restore,0,0,restore.getWidth(),restore.getHeight(),m,true);}
             case "crop" -> {double x=num(a,"x",0,0,1), y=num(a,"y",0,0,1), w=num(a,"width",1,0,1),h=num(a,"height",1,0,1);if(x+w>1.00001||y+h>1.00001)throw new IllegalArgumentException("裁剪框超出画布");int l=(int)Math.round(x*b.getWidth()), t=(int)Math.round(y*b.getHeight()),r=Math.min(b.getWidth(),(int)Math.round((x+w)*b.getWidth())),bot=Math.min(b.getHeight(),(int)Math.round((y+h)*b.getHeight()));if(r<=l||bot<=t)throw new IllegalArgumentException("裁剪区域太小");out=Bitmap.createBitmap(b,l,t,r-l,bot-t);if(restore!=null)restore=Bitmap.createBitmap(restore,l,t,r-l,bot-t);}
@@ -136,6 +146,20 @@ final class Editor {
             c.drawBitmap(b,0,0,QUALITY);
         }
         push(new Frame(out,current.restore));
+    }
+    static Bitmap straighten(Bitmap source,LevelFrame frame){
+        Bitmap out=Bitmap.createBitmap(frame.width,frame.height,Bitmap.Config.ARGB_8888);
+        try{
+            out.setDensity(source.getDensity());
+            Canvas canvas=new Canvas(out);Matrix matrix=new Matrix();matrix.setValues(frame.matrix);
+            if(frame.crop){
+                // The crop is inside the source. Clamp the filter footprint at the outermost texels.
+                BitmapShader shader=new BitmapShader(source,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP);
+                shader.setLocalMatrix(matrix);Paint paint=new Paint(Paint.FILTER_BITMAP_FLAG);paint.setShader(shader);
+                canvas.drawPaint(paint);
+            }else canvas.drawBitmap(source,matrix,QUALITY);
+            return out;
+        }catch(RuntimeException|OutOfMemoryError failure){out.recycle();throw failure;}
     }
     static Bitmap copy(Bitmap b){return b.copy(Bitmap.Config.ARGB_8888,true);}
     static Bitmap blank(Bitmap b){Bitmap n=Bitmap.createBitmap(b.getWidth(),b.getHeight(),Bitmap.Config.ARGB_8888);n.setDensity(b.getDensity());return n;}

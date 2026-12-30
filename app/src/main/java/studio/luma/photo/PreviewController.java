@@ -144,6 +144,7 @@ final class PreviewController {
         case "clone_stamp" -> "正在仿制";
         case "retouch" -> "正在采样修补";case "refine_mask" -> "正在精修边缘";case "id_photo" -> "正在合成证件照";
         case "cutout","subject_effect" -> "正在识别主体";case "background" -> "正在换背景";
+        case "straighten" -> "正在旋转校平";
         case "rotate","flip","resize","crop" -> "正在调整画幅";
         case "text" -> "正在添加文字";case "stroke","mosaic" -> "正在局部修饰";
         case "filter" -> "正在应用滤镜";case "curve" -> "正在应用曲线";case "adjust","hsl" -> "正在调色";

@@ -8,7 +8,38 @@ public final class PixelTest implements BrushPixels.Pixels {
     static void check(boolean value){if(!value)throw new AssertionError();}
     static void reject(Runnable r){try{r.run();throw new AssertionError();}catch(IllegalArgumentException expected){}}
     public static void main(String[] args){new PixelTest().run();}
+    static void leveling(){
+        check(LevelFrame.leveled(0,10,10)==-450&&LevelFrame.leveled(0,-10,-10)==-450);
+        check(LevelFrame.leveled(150,10,-10)==600&&LevelFrame.leveled(0,10,0)==0);
+        check(LevelFrame.leveled(1700,10,-10)==-1450&&LevelFrame.leveled(-1700,10,10)==1450);
+        check(LevelFrame.leveled(0,0,-10)==-900&&LevelFrame.leveled(0,0,10)==-900);
+        reject(()->new LevelFrame(4,4,Double.NaN,false));reject(()->new LevelFrame(1,99,45,true));
+        reject(()->new LevelFrame(1,99,181,false));reject(()->new LevelFrame(4000,4000,15,true));
+        for(int[] size:new int[][]{{1200,1500},{4096,2901},{3464,3464},{1200,31},{32,1400},{77,55},{2,2}}){
+            int w=size[0],h=size[1];
+            for(double degrees:new double[]{0,.1,-.1,2.5,17,-31,44.99,45,45.01,56,-89.9,90,-90,125,157,179.9,-180,180}){
+                double a=Math.toRadians(degrees),c=Math.abs(Math.cos(a)),s=Math.abs(Math.sin(a));
+                for(boolean crop:new boolean[]{false,true}){
+                    LevelFrame f=new LevelFrame(w,h,degrees,crop);int x=f.width,y=f.height;
+                    check(x>0&&y>0&&x<=4096&&y<=4096&&x*y<=12_000_000);
+                    if(crop){check(f.scale==1&&c*x+s*y<=w+1e-7&&s*x+c*y<=h+1e-7);}
+                    else{check(f.scale<=1&&f.scale>0&&(c*w+s*h)*f.scale<=x+1e-7&&(s*w+c*h)*f.scale<=y+1e-7);}
+                    float[] m=f.matrix;
+                    check(Math.abs(m[0]*w+m[1]*h+2*m[2]-x)<.002&&Math.abs(m[3]*w+m[4]*h+2*m[5]-y)<.002);
+                    if(degrees%90==0)check((degrees%180==0?x==w&&y==h:x==h&&y==w)&&f.scale==1);
+                }
+            }
+        }
+        for(int n=1;n<180;n++){
+            double a=Math.toRadians(n/2d),c=Math.cos(a),s=Math.sin(a);
+            LevelFrame f=new LevelFrame(27,19,n/2d,true);
+            for(int x=1;x<=34;x++)for(int y=1;y<=34;y++)
+                if(c*x+s*y<=27&&s*x+c*y<=19)check(x*y<=f.width*f.height);
+        }
+        System.out.println("PASS leveling: line direction, wrap, largest centered crop, full bounds, pixel caps and quarter turns");
+    }
     void run(){
+        leveling();
         float red=Hsl.center("red");
         check(Hsl.apply(0x80ff0000,red,120,0,0)==0x8000ff00);
         check(Hsl.apply(0xff808080,red,0,100,100)==0xff808080);
