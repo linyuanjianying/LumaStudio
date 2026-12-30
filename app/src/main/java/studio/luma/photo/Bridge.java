@@ -55,6 +55,7 @@ final class Bridge implements McpServer.Handler {
             .put(def("add_image","将已上传图片叠加到当前画布中央，保留透明度，操作可撤销。",Editor.args("image_id",imageId),"image_id"))
             .put(def("replace_background","用已上传图片填充当前画布底层，居中裁切铺满。请先抠图或擦除以露出背景，操作可撤销。",Editor.args("image_id",imageId),"image_id"))
             .put(def("get_result","只读获取当前成品预览（与 finish 同格式和尺寸上限），返回标准 MCP 图片内容。不保存、不改变画布、不更新悬浮预览。",Editor.args()))
+            .put(def("batch_export","仅用户明确要求批量另存时传 save=true。提供 1–6 个不同的 upload_image 临时 image_id（共不超过 32 MiB）。可选 preset 名称或 filter，二选一；先按 max_edge 缩小长边（默认 0 不另缩），再调色，另存到相册。默认 PNG，JPG 透明填白。成功项消耗上传 ID；结果索引从 1 开始。不改当前画布，无需再调用 finish。",Editor.args("image_ids",Editor.args("type","array","items",imageId,"minItems",1,"maxItems",6,"uniqueItems",true),"preset",presetName,"filter",titles(Editor.FILTER),"strength",range("integer",0,100),"max_edge",range("integer",0,4096),"format",titles("png","jpg"),"quality",range("integer",1,100),"save",p("boolean")),"image_ids","save"))
             .put(def("preset_list","列出本机已存的调色预设和当前画布本次打开以来的全图调色步骤。truncated 表示只保留最近 32 步。",Editor.args()))
             .put(def("preset_save","将本次打开以来的全图调色、滤镜、曲线和 HSL 按顺序存为新预设。仅用户要求保存预设时调用；不含局部、变形、投影或图层，不覆盖同名。",Editor.args("name",presetName),"name"))
             .put(def("preset_apply","按名称套用已保存的预设，strength 默认 100，按比例缩放各调色参数。应用会合层，可一次撤销。",Editor.args("name",presetName,"strength",range("integer",0,100)),"name"))

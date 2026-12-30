@@ -63,7 +63,7 @@ public final class Main extends Activity {
     LinearLayout root, toolbar, controls, history, editorMeta, brand;
     FrameLayout work;
     ScrollView empty;
-    TextView status, meta, mcpButton, save, back, next, compare, fit, importButton, gallery, example;
+    TextView status, meta, mcpButton, save, back, next, compare, fit, importButton, gallery, example, batch;
     String tab="调色", tool="", brush="draw", tint="#FF927B";
     double size=.04,softness=.45;
     int brushVersion,stampOpacity=100,stampWidth=8,stampSoftness=45;
@@ -181,7 +181,7 @@ public final class Main extends Activity {
         LinearLayout top=line(false);pad(top,14,6,14,6);
         ImageView icon=new ImageView(this);icon.setImageResource(R.drawable.ic_launcher);icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);top.addView(icon,new LinearLayout.LayoutParams(dp(36),dp(36)));
         brand=line(true);pad(brand,9,0,2,0);brand.addView(heading("映简",19));brand.addView(eyebrow("LUMA STUDIO"));top.addView(brand,new LinearLayout.LayoutParams(0,-2,1));
-        importButton=action("","import","打开图片或工程",false,()->show(dialog().setTitle("打开").setItems(new String[]{"选择图片","打开工程"},(d,i)->{if(i==0)pick(1);else projectPicker(false);}).setNegativeButton("取消",null).create()));append(top,importButton,4,0);
+        importButton=action("","import","打开图片或工程",false,()->show(dialog().setTitle("打开").setItems(new String[]{"选择图片","打开工程","批量处理"},(d,i)->{if(i==0)pick(1);else if(i==1)projectPicker(false);else BatchDialog.pick(this);}).setNegativeButton("取消",null).create()));append(top,importButton,4,0);
         mcpButton=action("MCP",false,this::mcp);append(top,mcpButton,6,0);
         save=action("导出",true,this::export);append(top,save,6,0);root.addView(top,new LinearLayout.LayoutParams(-1,-2));
         Workspace workspace=new Workspace();root.addView(workspace,new LinearLayout.LayoutParams(-1,0,1));
@@ -225,7 +225,9 @@ public final class Main extends Activity {
         TextView headline=heading("从一张照片开始",32);headline.setLetterSpacing(-.025f);content.addView(headline);gap(content,8);
         TextView desc=label("调色、裁剪、素材合成。改动只作用于画布，不覆盖原图。",15,DIM);desc.setLineSpacing(0,1.25f);content.addView(desc);gap(content,18);
         gallery=action("选择图片",true,()->pick(1));gallery.setTextSize(16);gallery.setMinHeight(dp(54));content.addView(gallery,new LinearLayout.LayoutParams(-1,-2));gap(content,18);
-        content.addView(action("打开工程",false,()->projectPicker(false)));gap(content,12);
+        LinearLayout more=line(false);content.addView(more);
+        append(more,action("打开工程",false,()->projectPicker(false)),0,1);
+        batch=action("批量处理",false,()->BatchDialog.pick(this));append(more,batch,8,1);gap(content,12);
         FrameLayout card=new FrameLayout(this);card.setBackground(Ui.shape(this,TILE,20,0));card.setClipToOutline(true);
         ImageView photo=new ImageView(this);photo.setScaleType(ImageView.ScaleType.CENTER_CROP);photo.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         try(var input=getAssets().open("sample.jpg")){BitmapFactory.Options o=new BitmapFactory.Options();o.inSampleSize=2;photo.setImageBitmap(BitmapFactory.decodeStream(input,null,o));}catch(java.io.IOException ignored){}
@@ -247,7 +249,7 @@ public final class Main extends Activity {
         editorMeta.setVisibility(has?View.VISIBLE:View.GONE);controls.setVisibility(has?View.VISIBLE:View.GONE);toolbar.setVisibility(has?View.VISIBLE:View.GONE);
         importButton.setVisibility(has?View.VISIBLE:View.GONE);save.setVisibility(has?View.VISIBLE:View.GONE);
         enabled(back,!running&&!stage.comparing&&ed.backward>0);enabled(next,!running&&!stage.comparing&&ed.forward>0);
-        enabled(save,!running);enabled(importButton,!running);enabled(gallery,!running);enabled(example,!running);
+        enabled(save,!running);enabled(importButton,!running);enabled(gallery,!running);enabled(example,!running);enabled(batch,!running);
         enabled(compare,has&&!running);enabled(fit,has&&!stage.comparing);
         if(compare.isSelected()!=stage.comparing){
             setSelectedStyle(compare,stage.comparing);state(compare,stage.comparing?"正在查看原图":"正在查看编辑图");
@@ -312,6 +314,7 @@ public final class Main extends Activity {
     }
     @Override protected void onActivityResult(int req,int res,Intent data){
         super.onActivityResult(req,res,data);
+        if(req==BatchDialog.REQUEST){if(res==RESULT_OK&&data!=null)BatchDialog.open(this,data);return;}
         if(req<1||req>5||res!=RESULT_OK||data==null||data.getData()==null)return;
         Uri uri=data.getData();if(req==4||req==5){projectResult(uri,req==4);return;}
         work("正在读取图片…",()->{Bitmap b=Editor.decode(ImageDecoder.createSource(getContentResolver(),uri));if(req==1){ed.open(b);runOnUiThread(this::newCanvas);}else if(req==3)ed.addLayer(b,args());else{ed.composite(b,false);b.recycle();}});}
@@ -362,7 +365,7 @@ public final class Main extends Activity {
                     chip(c,title,false,()->slider(title,low,100,low==0?35:0,false,key));
                 }
             }
-            case "滤镜" -> {String[] titles=Recipe.FILTER_NAMES;chip(c,"调色预设",false,()->new PresetDialog(this).show());for(int i=0;i<titles.length;i++){final int j=i;chip(c,titles[i],false,()->slider(titles[j]+" · 强度",0,100,100,true,Editor.FILTER[j]));}}
+            case "滤镜" -> {String[] titles=Recipe.FILTER_NAMES;chip(c,"调色预设",false,()->new PresetDialog(this).show());chip(c,"批量处理",false,()->BatchDialog.pick(this));for(int i=0;i<titles.length;i++){final int j=i;chip(c,titles[i],false,()->slider(titles[j]+" · 强度",0,100,100,true,Editor.FILTER[j]));}}
             case "变换" -> {chip(c,"裁剪",tool.equals("crop"),()->{tool="crop";stage.crop=new RectF(.12f,.12f,.88f,.88f);pages();refresh();});chip(c,"自由旋转",false,()->new LevelDialog(this).show());chip(c,"透视矫正",false,()->new PerspectiveDialog(this).show());chip(c,"左转",false,()->op("rotate",args("degrees",-90)));chip(c,"右转",false,()->op("rotate",args("degrees",90)));chip(c,"水平翻转",false,()->op("flip",args()));chip(c,"垂直翻转",false,()->op("flip",args("vertical",true)));chip(c,"尺寸",false,this::resize);chip(c,"还原",false,()->op("reset",args()));if(tool.equals("crop")){LinearLayout row=scroll(controls);chip(row,"应用裁剪",false,()->{RectF q=stage.crop;if(q==null)return;op("crop",args("x",q.left,"y",q.top,"width",q.width(),"height",q.height()));tool="";stage.crop=null;stage.reset();pages();refresh();});for(String ratio:new String[]{"1:1","4:5","16:9"})chip(row,ratio,false,()->stage.aspect(ratio));}}
             case "抠图" -> {chip(c,"一键抠图",false,()->op("cutout",args()));chip(c,"证件照·换底",false,this::portrait);chip(c,"精细抠图",false,this::cutOptions);chip(c,"AI 背景虚化",false,()->op("subject_effect",args("effect","blur")));chip(c,"AI 主体彩色",false,()->op("subject_effect",args("effect","mono")));chip(c,"AI 聚光",false,()->op("subject_effect",args("effect","dim")));chip(c,"擦除边缘",tool.equals("brush")&&brush.equals("erase"),()->brush("erase"));chip(c,"恢复边缘",tool.equals("brush")&&brush.equals("restore"),()->brush("restore"));chip(c,"纯色背景",false,()->color("背景颜色",s->op("background",args("color",s))));chip(c,"图片背景",false,()->pick(2));}
             case "画笔" -> {chip(c,"消除杂物",tool.equals("brush")&&brush.equals("heal"),()->brush("heal"));chip(c,"仿制图章",stamping(),()->brush("stamp"));chip(c,"细线消除",tool.equals("brush")&&brush.equals("line"),()->brush("line"));chip(c,"涂鸦",tool.equals("brush")&&brush.equals("draw"),()->brush("draw"));chip(c,"局部马赛克",tool.equals("brush")&&brush.equals("mosaic"),()->brush("mosaic"));chip(c,"局部擦除",tool.equals("brush")&&brush.equals("erase"),()->brush("erase"));chip(c,"笔色",false,()->color("画笔颜色",s->tint=s));}

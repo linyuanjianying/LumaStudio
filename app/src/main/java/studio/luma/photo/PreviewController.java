@@ -148,6 +148,8 @@ final class PreviewController {
         case "straighten" -> "正在旋转校平";
         case "rotate","flip","resize","crop" -> "正在调整画幅";
         case "text" -> "正在添加文字";case "stroke","mosaic" -> "正在局部修饰";
+        case "batch_export" -> "正在批量导出";
+        case "preset_save","preset_list" -> "正在读取调色预设";
         case "preset_apply" -> "正在套用预设";
         case "filter" -> "正在应用滤镜";case "curve" -> "正在应用曲线";case "adjust","hsl" -> "正在调色";
         case "finish" -> "正在生成预览";case "export" -> "正在保存";

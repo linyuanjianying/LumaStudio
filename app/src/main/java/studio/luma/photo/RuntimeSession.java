@@ -63,7 +63,7 @@ final class RuntimeSession {
     private JSONObject remote(McpServer owner,AttachmentStore files,String name,JSONObject a) throws Exception {
         boolean upload=name.equals("upload_image");
         boolean catalog=name.equals("preset_list")||name.equals("preset_save");
-        boolean visible=!catalog&&!name.equals("search_assets")&&!upload&&!name.equals("preview")&&!name.equals("get_result");
+        boolean visible=!catalog&&!name.equals("batch_export")&&!name.equals("search_assets")&&!upload&&!name.equals("preview")&&!name.equals("get_result");
         synchronized(this){
             requireSession(owner);
             if(name.equals("status"))return Bridge.text(status());
@@ -80,6 +80,8 @@ final class RuntimeSession {
             try {
                 requireSession(owner);
                 if(catalog)return Bridge.text(ed.presets().tool(ed,name,a));
+                if(name.equals("batch_export"))return Bridge.text(Batch.remote(ed,files,a,Batch.album(ed),
+                    ()->owner!=server,(i,n)->stage("正在批量导出 "+i+" / "+n)));
                 if(name.equals("preview"))return Bridge.preview(ed.image());
                 if(name.equals("get_result")){
                     var image=ed.image();

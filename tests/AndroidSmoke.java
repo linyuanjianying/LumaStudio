@@ -56,7 +56,7 @@ public final class AndroidSmoke {
         try {
             server.start();
             check(rpc(token,"initialize",args("protocolVersion","2025-03-26")).has("serverInfo"));
-            check(rpc(token,"tools/list",args()).getJSONArray("tools").length()==50);
+            check(rpc(token,"tools/list",args()).getJSONArray("tools").length()==51);
             JSONObject perspective=Perspective.args(new float[]{.25f,.125f,.75f,.125f,.75f,.875f,.25f,.875f},"auto");
             check(rpc(token,"tools/call",args("name","perspective","arguments",perspective)).getJSONObject("structuredContent").getString("applied").equals("perspective"));
             check(editor.image().getWidth()==32&&editor.image().getHeight()==48);
@@ -268,7 +268,58 @@ public final class AndroidSmoke {
             System.out.println("PASS presets: HTTP save/list/apply, persistence, ordered repeated edits, strength, local exclusions, undo/redo, layers, truncation and validation");
         }finally{server.close();}
     }
+    static void batch(java.io.File dir)throws Exception {
+        Editor ed=new Editor(new ContextWrapper(null){
+            @Override public Context getApplicationContext(){return this;}
+            @Override public java.io.File getFilesDir(){return dir;}
+            @Override public java.io.File getCacheDir(){return dir;}
+        });
+        Bitmap src=Bitmap.createBitmap(80,60,Bitmap.Config.ARGB_8888);src.eraseColor(0xff224466);src.setPixel(0,0,0);
+        ed.open(src);ed.apply("adjust",args("key","brightness","value",10));Editor.Frame canvas=ed.current;int version=ed.version;
+        Recipe r=canvas.recipe();ed.presets().save("批量测试",r);
+        var decoded=new java.util.ArrayList<Bitmap>();var saved=new java.util.ArrayList<Bitmap>();
+        Batch.Options settings=new Batch.Options(r,40,"png",95);
+        Batch.Result run=Batch.run(4,settings,i->{
+            if(i==1)throw new java.io.IOException();
+            Bitmap b=i==3?Bitmap.createBitmap(20,12,Bitmap.Config.ARGB_8888):src.copy(Bitmap.Config.ARGB_8888,false);
+            decoded.add(b);return b;
+        },(i,b,fmt,q)->{
+            check(fmt.equals("png")&&q==95&&Math.max(b.getWidth(),b.getHeight())==(i==3?20:40));saved.add(b);
+            if(i==2)throw new java.io.IOException();
+            if(i==0){check(Color.red(b.getPixel(20,15))==60);check(b.getWidth()==40&&b.getHeight()==30);}
+            return android.net.Uri.parse("content://test/"+i);
+        },()->false,(i,n)->check(n==4&&i>=1&&i<=4));
+        check(run.saved()==2&&run.failed()==2&&run.skipped()==0&&run.items().get(1).index()==2);
+        for(Bitmap b:decoded)check(b.isRecycled());for(Bitmap b:saved)check(b.isRecycled());
+        var stop=new java.util.concurrent.atomic.AtomicBoolean();
+        run=Batch.run(3,settings,i->src.copy(Bitmap.Config.ARGB_8888,false),(i,b,fmt,q)->{
+            stop.set(true);return android.net.Uri.parse("content://test/finished");
+        },stop::get,(i,n)->{});check(run.saved()==1&&run.skipped()==2);
+        Bitmap white=Editor.flattenWhite(src);check(white.getPixel(0,0)==Color.WHITE);white.recycle();
+        android.net.Uri u=android.net.Uri.parse("content://test/a"),v=android.net.Uri.parse("content://test/b");
+        android.content.ClipData clip=android.content.ClipData.newRawUri("photos",u);clip.addItem(new android.content.ClipData.Item(v));clip.addItem(new android.content.ClipData.Item(u));
+        android.content.Intent picked=new android.content.Intent();picked.setClipData(clip);
+        check(BatchDialog.collect(picked).equals(java.util.Arrays.asList(u,v)));
+        java.io.ByteArrayOutputStream png=new java.io.ByteArrayOutputStream();check(src.compress(Bitmap.CompressFormat.PNG,100,png));
+        String data=java.util.Base64.getEncoder().encodeToString(png.toByteArray());
+        AttachmentStore inbox=new AttachmentStore(ed.ctx);
+        String token=java.util.UUID.randomUUID().toString();
+        Batch.Destination dest=(i,b,fmt,q)->{check(b.getWidth()==40&&b.getHeight()==30&&fmt.equals("jpg")&&q==85);return u;};
+        Bridge bridge=new Bridge((op,a)->Bridge.text(Batch.remote(ed,inbox,a,dest,()->false,(i,n)->{})));
+        McpServer server=new McpServer(token,bridge);
+        try{
+            server.start();String id=inbox.upload(args("data",data)).getString("image_id"),missing=java.util.UUID.randomUUID().toString();
+            JSONObject a=args("image_ids",new JSONArray().put(id).put(missing),"preset","批量测试","max_edge",40,"format","jpg","quality",85,"save",false);
+            try{bridge.call("batch_export",a);throw new AssertionError();}catch(IllegalArgumentException expected){}
+            JSONObject result=rpc(token,"tools/call",args("name","batch_export","arguments",a.put("save",true))).getJSONObject("structuredContent");
+            check(result.getInt("saved")==1&&result.getInt("failed")==1&&result.getJSONArray("items").getJSONObject(0).getString("uri").equals(u.toString()));
+            try{inbox.decode(id);throw new AssertionError();}catch(IllegalArgumentException expected){}
+            check(ed.current==canvas&&ed.version==version&&ed.backward==1&&!src.isRecycled());
+        }finally{server.close();inbox.close();}
+        System.out.println("PASS batch: picker dedupe, pixel effect, shrink only, white matte, failure isolation, cancellation, HTTP receipt and canvas isolation");
+    }
     static void run(String[] argv)throws Exception {
+        if(argv.length==2&&argv[0].equals("--batch")){batch(new java.io.File(argv[1]));return;}
         if(argv.length==2&&argv[0].equals("--presets")){presets(new java.io.File(argv[1]));return;}
         if(argv.length==2&&argv[0].equals("--project")){
             try(var input=new java.io.FileInputStream(argv[1])){
@@ -280,7 +331,7 @@ public final class AndroidSmoke {
         if(argv.length==2 && argv[0].equals("--cutout")){cutout(argv[1]);argv=new String[0];}
         Editor editor=new Editor(new ContextWrapper(null){@Override public Context getApplicationContext(){return this;}});
         Bridge bridge=new Bridge((name,a)->{editor.apply(name,a);return args();});
-        check(bridge.tools().length()==50);
+        check(bridge.tools().length()==51);
         perspective(editor,bridge);
         level(editor,bridge);
         stamp(editor,bridge);
@@ -477,6 +528,6 @@ public final class AndroidSmoke {
         check(reopened.current.stack()==null&&reopened.current.restore().sameAs(editor.current.restore())&&reopened.original.sameAs(odd)&&reopened.image().sameAs(editor.image()));
         System.out.println("PASS .luma: pixel roundtrip, odd mask stride, hidden layers, transforms, re-edit, history reset, corruption rollback, restore");
         if(argv.length>0){var hit=editor.commons.search("sunset",3).getJSONObject(0);Bitmap asset=editor.commons.load(hit.getString("asset_id"));editor.addLayer(asset,args());System.out.println("PASS Commons "+asset.getWidth()+" x "+asset.getHeight());}
-        System.out.println("PASS Android Bridge 50 tools, retouch, matte, undo/redo, 9 photo combinations, line validation");
+        System.out.println("PASS Android Bridge 51 tools, retouch, matte, undo/redo, 9 photo combinations, line validation");
     }
 }

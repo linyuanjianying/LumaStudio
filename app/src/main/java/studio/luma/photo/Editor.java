@@ -48,11 +48,16 @@ final class Editor {
         if(result!=b)push(new Frame(result,current.restore,null,combined));
     }
     Editor(Context ctx){this.ctx=ctx.getApplicationContext();}
-    static Bitmap decode(ImageDecoder.Source source) throws IOException {
+    static Bitmap decode(ImageDecoder.Source source) throws IOException {return decode(source,0);}
+    static Bitmap decode(ImageDecoder.Source source,int edge) throws IOException {
         return ImageDecoder.decodeBitmap(source,(d,i,s)->{
             SizeProxy z=new SizeProxy(i.getSize().getWidth(),i.getSize().getHeight());
-            double k=Math.min(1,Math.min(4096d/Math.max(z.w,z.h),Math.sqrt(12_000_000d/((double)z.w*z.h))));
-            if(k<1)d.setTargetSize(Math.max(1,(int)(k*z.w)),Math.max(1,(int)(k*z.h)));
+            double k=Math.min(1,Math.min((edge>0?Math.min(4096,edge):4096d)/Math.max(z.w,z.h),Math.sqrt(12_000_000d/((double)z.w*z.h))));
+            if(k<1){
+                int w=Math.max(1,(int)Math.round(k*z.w)),h=Math.max(1,(int)Math.round(k*z.h));
+                if(edge==0||(long)w*h>12_000_000){w=Math.max(1,(int)(k*z.w));h=Math.max(1,(int)(k*z.h));}
+                d.setTargetSize(w,h);
+            }
             d.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
             d.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB));
         });
@@ -218,18 +223,24 @@ final class Editor {
         return out;
     }
     Uri export(String format,int quality) throws IOException {return exportBitmap(image(),format,quality);}
+    static Bitmap flattenWhite(Bitmap b){
+        Bitmap out=blank(b);Canvas c=new Canvas(out);c.drawColor(Color.WHITE);c.drawBitmap(b,0,0,QUALITY);return out;
+    }
     Uri exportBitmap(Bitmap b,String format,int quality) throws IOException {
+        return exportBitmap(b,format,quality,"Luma-"+System.currentTimeMillis());
+    }
+    Uri exportBitmap(Bitmap b,String format,int quality,String name) throws IOException {
         if(!"png".equals(format)&&!"jpg".equals(format))throw new IllegalArgumentException("只支持 png 或 jpg");
         if(quality<1||quality>100)throw new IllegalArgumentException("导出质量应为 1–100");
         Bitmap out=b;boolean png=format.equals("png");
-        if(!png){out=blank(b);Canvas c=new Canvas(out);c.drawColor(Color.WHITE);c.drawBitmap(b,0,0,QUALITY);}
+        if(!png)out=flattenWhite(b);
         Uri u=null;var resolver=ctx.getContentResolver();
         try {
-            ContentValues v=new ContentValues();v.put(MediaStore.Images.Media.DISPLAY_NAME,"Luma-"+System.currentTimeMillis()+"."+format);v.put(MediaStore.Images.Media.MIME_TYPE,png?"image/png":"image/jpeg");v.put(MediaStore.Images.Media.RELATIVE_PATH,"Pictures/LumaStudio");v.put(MediaStore.Images.Media.IS_PENDING,1);
+            ContentValues v=new ContentValues();v.put(MediaStore.Images.Media.DISPLAY_NAME,name+"."+format);v.put(MediaStore.Images.Media.MIME_TYPE,png?"image/png":"image/jpeg");v.put(MediaStore.Images.Media.RELATIVE_PATH,"Pictures/LumaStudio");v.put(MediaStore.Images.Media.IS_PENDING,1);
             u=resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,v);if(u==null)throw new IOException("无法创建相册文件");
             try(OutputStream s=resolver.openOutputStream(u)){if(s==null||!out.compress(png?Bitmap.CompressFormat.PNG:Bitmap.CompressFormat.JPEG,quality,s))throw new IOException("写入图片失败");}
             v.clear();v.put(MediaStore.Images.Media.IS_PENDING,0);if(resolver.update(u,v,null,null)<=0)throw new IOException("无法发布到相册");return u;
-        }catch(IOException|RuntimeException e){
+        }catch(IOException|RuntimeException|OutOfMemoryError e){
             if(u!=null)try{resolver.delete(u,null,null);}catch(RuntimeException cleanup){e.addSuppressed(cleanup);}
             throw e;}finally{if(out!=b)out.recycle();}
     }
