@@ -279,8 +279,9 @@ public final class Main extends Activity {
     private int savingVersion=-1;
     void projectPicker(boolean saving){
         if(busy.get()){toast("请等待处理完成");return;}
+        // ColorOS derives the file extension from the last segment of an unknown MIME type.
         Intent intent=new Intent(saving?Intent.ACTION_CREATE_DOCUMENT:Intent.ACTION_OPEN_DOCUMENT)
-            .addCategory(Intent.CATEGORY_OPENABLE).setType(saving?"application/vnd.luma.project":"*/*");
+            .addCategory(Intent.CATEGORY_OPENABLE).setType(saving?"application/vnd.studio.luma":"*/*");
         if(saving){
             savingVersion=ed.version;
             intent.putExtra(Intent.EXTRA_TITLE,"映简-"+System.currentTimeMillis()+".luma");
