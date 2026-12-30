@@ -25,7 +25,7 @@ final class Editor {
         PhotoLayer layer(){return stack==null?null:stack.top();}
         long account(java.util.IdentityHashMap<Bitmap,Boolean> seen){
             long bytes=addBytes(seen,image)+addBytes(seen,restore);
-            if(stack!=null){bytes+=addBytes(seen,stack.base());for(PhotoLayer l:stack.layers())bytes+=addBytes(seen,l.source());}
+            if(stack!=null){bytes+=addBytes(seen,stack.base());for(PhotoLayer l:stack.layers())bytes+=addBytes(seen,l.source())+addBytes(seen,l.mask());}
             return bytes;
         }
         private static long addBytes(java.util.IdentityHashMap<Bitmap,Boolean> seen,Bitmap b){
@@ -78,6 +78,10 @@ final class Editor {
         Bitmap b=image(), out;
         Bitmap restore=current.restore;
         switch(op){
+            case "layer_mask" -> {
+                if(current.stack==null)throw new IllegalStateException("请先添加图片图层");
+                commitLayer(current.stack.mask(a));return;
+            }
             case "layer_transform","layer_opacity","layer_blend","layer_configure" -> {
                 if(current.stack==null)throw new IllegalStateException("请先添加图片图层");
                 if(a.length()==0)throw new IllegalArgumentException("请至少指定一个参数");

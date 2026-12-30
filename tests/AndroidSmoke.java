@@ -56,7 +56,7 @@ public final class AndroidSmoke {
         try {
             server.start();
             check(rpc(token,"initialize",args("protocolVersion","2025-03-26")).has("serverInfo"));
-            check(rpc(token,"tools/list",args()).getJSONArray("tools").length()==43);
+            check(rpc(token,"tools/list",args()).getJSONArray("tools").length()==44);
             for(String name:new String[]{"curve","hsl","local_adjust","lasso_adjust","wand_adjust"}){
                 JSONObject a=switch(name){
                     case "curve" -> args("midtones",180);
@@ -72,15 +72,20 @@ public final class AndroidSmoke {
             editor.addLayer(overlay,args());int id=editor.current.layer().id();
             rpc(token,"tools/call",args("name","layer_configure","arguments",args("layer_id",id,"visible",false)));
             check(!editor.current.layer().visible()&&editor.image().getPixel(32,32)!=Color.YELLOW);
+            rpc(token,"tools/call",args("name","layer_mask","arguments",args("layer_id",id,"mode","hide","points",new JSONArray("[[0.5,0.5]]"))));
+            check(editor.current.layer().mask()!=null);
         }finally{server.close();}
-        System.out.println("PASS loopback MCP HTTP initialize, tools/list, curve, hsl, local_adjust, lasso_adjust, wand_adjust");
+        System.out.println("PASS loopback MCP HTTP initialize, tools/list, curve, hsl, local_adjust, lasso_adjust, wand_adjust, layer_configure, layer_mask");
     }
     public static void main(String[] argv)throws Exception {
+        try{run(argv);}catch(Throwable e){e.printStackTrace(System.err);System.exit(1);}
+    }
+    static void run(String[] argv)throws Exception {
         if(argv.length==1&&argv[0].equals("--http")){http();return;}
         if(argv.length==2 && argv[0].equals("--cutout")){cutout(argv[1]);argv=new String[0];}
         Editor editor=new Editor(new ContextWrapper(null){@Override public Context getApplicationContext(){return this;}});
         Bridge bridge=new Bridge((name,a)->{editor.apply(name,a);return args();});
-        check(bridge.tools().length()==43);
+        check(bridge.tools().length()==44);
         Bitmap b=Bitmap.createBitmap(200,150,Bitmap.Config.ARGB_8888);b.eraseColor(0xff558877);b.setHasAlpha(false);
         for(int y=0;y<150;y++)b.setPixel(100,y,Color.RED);editor.open(b);
         Bitmap tones=Bitmap.createBitmap(2,1,Bitmap.Config.ARGB_8888);
@@ -224,8 +229,32 @@ public final class AndroidSmoke {
         Bitmap clear=Bitmap.createBitmap(20,20,Bitmap.Config.ARGB_8888);
         editor.open(clear);editor.addLayer(blue,args("opacity",.5));check(Color.alpha(editor.image().getPixel(10,10))==128);
         System.out.println("PASS layer targeting, order, visibility, opacity, alpha, no-op, undo/redo, flatten and limits");
+        Bitmap transparent=Bitmap.createBitmap(64,64,Bitmap.Config.ARGB_8888);
+        Bitmap semi=Bitmap.createBitmap(64,64,Bitmap.Config.ARGB_8888);semi.eraseColor(0x80ff0000);
+        editor.open(transparent);editor.addLayer(semi,args("scale",1));int id=editor.current.layer().id();
+        JSONObject mask=args("layer_id",id,"mode","hide","points",new JSONArray("[[0.5,0.5]]"),"size",.25,"softness",.5);
+        bridge.call("layer_mask",mask);Bitmap hidden=editor.image();
+        check(hidden.getPixel(32,32)==0&&hidden.getPixel(8,8)==semi.getPixel(8,8));
+        check(Color.alpha(hidden.getPixel(38,32))>0&&Color.alpha(hidden.getPixel(38,32))<128);
+        check(editor.current.stack().info().getJSONObject(0).getBoolean("has_mask")&&editor.current.layer().source()==semi&&semi.getPixel(32,32)==0x80ff0000);
+        bridge.call("undo",args());check(editor.current.layer().mask()==null&&editor.image().getPixel(32,32)==0x80ff0000);
+        bridge.call("redo",args());check(editor.image()==hidden);
+        bridge.call("layer_transform",args("layer_id",id,"x",.25,"rotation",90));
+        check(editor.image().getPixel(16,32)==0&&editor.image().getPixel(32,32)==0x80ff0000);
+        bridge.call("layer_mask",mask.put("mode","restore").put("softness",0));
+        check(editor.current.layer().mask()==null&&editor.image().getPixel(16,32)==0x80ff0000);
+        bridge.call("layer_mask",mask.put("mode","hide"));
+        bridge.call("layer_mask",args("layer_id",id,"mode","clear"));
+        check(editor.current.layer().mask()==null&&editor.image().getPixel(16,32)==0x80ff0000);
+        int v=editor.version;bridge.call("layer_mask",args("layer_id",id,"mode","clear"));check(v==editor.version);
+        Bitmap green=Bitmap.createBitmap(64,64,Bitmap.Config.ARGB_8888);green.eraseColor(Color.GREEN);
+        editor.open(green);editor.addLayer(semi,args("scale",1,"blend","multiply"));
+        PhotoLayer masked=editor.current.layer();int multiplied=editor.image().getPixel(8,8);
+        bridge.call("layer_mask",mask.put("layer_id",masked.id()));
+        check(editor.image().getPixel(32,32)==Color.GREEN&&editor.image().getPixel(8,8)==multiplied);
+        System.out.println("PASS non-destructive layer mask: alpha, feather, restore, clear, transform, multiply, undo and redo");
         System.out.println("PASS layer editing");
         if(argv.length>0){var hit=editor.commons.search("sunset",3).getJSONObject(0);Bitmap asset=editor.commons.load(hit.getString("asset_id"));editor.addLayer(asset,args());System.out.println("PASS Commons "+asset.getWidth()+" x "+asset.getHeight());}
-        System.out.println("PASS Android Bridge 43 tools, retouch, matte, undo/redo, 9 photo combinations, line validation");
+        System.out.println("PASS Android Bridge 44 tools, retouch, matte, undo/redo, 9 photo combinations, line validation");
     }
 }

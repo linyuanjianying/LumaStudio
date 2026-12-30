@@ -10,19 +10,34 @@ record LayerStack(Bitmap base,List<PhotoLayer> layers) {
     static final int LIMIT=8;
     LayerStack {layers=List.copyOf(layers);}
     PhotoLayer top(){return layers.get(layers.size()-1);}
-    JSONArray info(){JSONArray result=new JSONArray();for(int i=0;i<layers.size();i++){PhotoLayer l=layers.get(i);result.put(args("layer_id",l.id(),"index",i+1,"visible",l.visible(),"x",l.x(),"y",l.y(),"scale",l.scale(),"rotation",l.rotation(),"opacity",l.opacity(),"blend",l.blend()));}return result;}
+    JSONArray info(){JSONArray result=new JSONArray();for(int i=0;i<layers.size();i++){PhotoLayer l=layers.get(i);result.put(args("layer_id",l.id(),"index",i+1,"visible",l.visible(),"has_mask",l.mask()!=null,"x",l.x(),"y",l.y(),"scale",l.scale(),"rotation",l.rotation(),"opacity",l.opacity(),"blend",l.blend()));}return result;}
     LayerStack add(PhotoLayer layer){
         if(layers.size()>=LIMIT)throw new IllegalStateException("最多添加 8 个图片图层");
         var result=new ArrayList<>(layers);result.add(layer);
+        return checked(result);
+    }
+    private LayerStack checked(List<PhotoLayer> result){
         long bytes=base.getAllocationByteCount();var seen=new IdentityHashMap<Bitmap,Boolean>();seen.put(base,true);
-        for(PhotoLayer l:result)if(seen.put(l.source(),true)==null)bytes+=l.source().getAllocationByteCount();
-        if(bytes>144_000_000L)throw new IllegalStateException("素材总量过大，请缩小图片后重试");
+        for(PhotoLayer l:result){
+            if(seen.put(l.source(),true)==null)bytes+=l.source().getAllocationByteCount();
+            if(l.mask()!=null&&seen.put(l.mask(),true)==null)bytes+=l.mask().getAllocationByteCount();
+        }
+        if(bytes>144_000_000L)throw new IllegalStateException("素材和蒙版总量过大，请缩小图片后重试");
         return new LayerStack(base,result);
+    }
+    private int find(int id){
+        for(int i=0;i<layers.size();i++)if(layers.get(i).id()==id)return i;
+        throw new IllegalArgumentException("图层已不存在，请刷新图层列表");
+    }
+    LayerStack mask(JSONObject a)throws JSONException{
+        int i=find(integer(a,"layer_id",0,1,Integer.MAX_VALUE));PhotoLayer layer=layers.get(i);
+        Bitmap mask=LayerMask.edit(layer,a);if(mask==layer.mask())return this;
+        var result=new ArrayList<>(layers);result.set(i,layer.withMask(mask));
+        try{return checked(result);}catch(RuntimeException|Error e){if(mask!=null)mask.recycle();throw e;}
     }
     LayerStack edit(JSONObject a,boolean manage)throws JSONException{
         int id=integer(a,"layer_id",top().id(),1,Integer.MAX_VALUE);
-        int old=-1;for(int i=0;i<layers.size();i++)if(layers.get(i).id()==id){old=i;break;}
-        if(old<0)throw new IllegalArgumentException("图层已不存在，请刷新图层列表");
+        int old=find(id);
         var result=new ArrayList<>(layers);
         PhotoLayer layer=result.remove(old);
         int index=manage?integer(a,"index",old+1,1,layers.size())-1:old;

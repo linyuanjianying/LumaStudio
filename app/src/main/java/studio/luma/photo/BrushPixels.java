@@ -60,6 +60,18 @@ final class BrushPixels {
     }
     private static IllegalArgumentException tooLarge(){return new IllegalArgumentException("单笔区域过大或路径过长，请分几笔操作");}
 
+    // Returns unchanged, edited, or fully visible (no mask needed).
+    int alpha(byte[] alpha,int stride,boolean restore){
+        boolean changed=false;
+        for(int y=0;y<h;y++)for(int x=left[y];x<right[y];x++){
+            int k=y*stride+x,old=alpha[k]&255,a=coverage[y*w+x]&255;
+            int next=restore?(old*(255-a)+127)/255:old+((255-old)*a+127)/255;
+            changed|=next!=old;alpha[k]=(byte)next;
+        }
+        if(!changed)return 0;
+        if(restore){for(int y=0;y<h;y++)for(int x=0;x<w;x++)if(alpha[y*stride+x]!=0)return 1;return 2;}
+        return 1;
+    }
     void matte(Pixels target,Pixels source){
         int[] row=new int[w],base=new int[w];
         for(int y=0;y<h;y++)if(right[y]>left[y]){

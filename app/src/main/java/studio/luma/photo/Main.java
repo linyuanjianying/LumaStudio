@@ -378,7 +378,7 @@ public final class Main extends Activity {
         String[] entries=new String[layers.size()];
         for(int i=0;i<entries.length;i++){
             int index=entries.length-1-i;PhotoLayer l=layers.get(index);
-            entries[i]="图层 "+l.id()+" · "+(i==0?"顶层":"第 "+(index+1)+" 层")+" · "+(l.visible()?"显示":"隐藏");
+            entries[i]="图层 "+l.id()+" · "+(i==0?"顶层":"第 "+(index+1)+" 层")+" · "+(l.visible()?"显示":"隐藏")+(l.mask()!=null?" · 有蒙版":"");
         }
         show(dialog().setTitle("图片图层 · 从顶到底")
             .setItems(entries,(d,i)->editLayer(layers.get(layers.size()-1-i),layers.size()-i,layers.size(),version))
@@ -402,13 +402,72 @@ public final class Main extends Activity {
         int x0=x.getProgress(),y0=y.getProgress(),s0=scale.getProgress(),r0=rotation.getProgress(),o0=opacity.getProgress();
         body.addView(label("混合模式",14,TEXT));Spinner blend=new Spinner(this);blend.setContentDescription("混合模式");
         blend.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,PhotoLayer.LABELS));blend.setSelection(java.util.Arrays.asList(PhotoLayer.MODES).indexOf(l.blend()));body.addView(blend,new LinearLayout.LayoutParams(-1,dp(TOUCH)));
-        show(dialog().setTitle("调整图层 "+l.id()).setView(verticalScroll(body)).setNegativeButton("取消",null).setPositiveButton("应用",(d,k)->{
+        show(dialog().setTitle("调整图层 "+l.id()).setView(verticalScroll(body)).setNegativeButton("取消",null).setNeutralButton("蒙版",(d,k)->maskEditor(l,version)).setPositiveButton("应用",(d,k)->{
             JSONObject a=args("layer_id",l.id(),"visible",visible.isChecked(),"index",count==1?1:order.getSelectedItemPosition()+1,
                 "x",x.getProgress()==x0?l.x():x.getProgress()/100d,"y",y.getProgress()==y0?l.y():y.getProgress()/100d,
                 "scale",scale.getProgress()==s0?l.scale():scale.getProgress()/100d,"rotation",rotation.getProgress()==r0?l.rotation():rotation.getProgress(),
                 "opacity",opacity.getProgress()==o0?l.opacity():opacity.getProgress()/100d,"blend",PhotoLayer.MODES[blend.getSelectedItemPosition()]);
             work("正在调整图层…",()->{if(ed.version!=version)throw new IllegalStateException("画布已改变，请重试");ed.apply("layer_configure",a);});
         }).create());
+    }
+    void maskEditor(PhotoLayer layer,int version){
+        if(!hasIdleCanvas()||ed.version!=version){toast("画布已改变，请重新打开图层");return;}
+        LinearLayout body=line(true);pad(body,20,10,20,10);
+        body.addView(label("仅显示当前素材。涂画后立即应用到图层，每笔可在主画布撤销。",13,DIM));
+        CheckBox restore=new CheckBox(this);restore.setText("恢复被隐藏的内容");restore.setTextColor(TEXT);restore.setMinHeight(dp(TOUCH));body.addView(restore);
+        SeekBar size=option(body,"笔宽（%）",1,35,12),soft=option(body,"柔边（%）",0,100,40);
+        final class MaskPad extends View {
+            final RectF rect=new RectF();final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
+            PhotoLayer shown=layer;int expected=version;JSONArray points;Path stroke;
+            MaskPad(){super(Main.this);setContentDescription("图层蒙版涂画区");}
+            void apply(String mode,JSONArray path){
+                if(busy.get())return;
+                int v=expected;if(ed.version!=v){toast("画布已更新，请重新打开图层");return;}
+                JSONObject a=path==null?args("layer_id",layer.id(),"mode",mode):args("layer_id",layer.id(),"mode",mode,"points",path,"size",size.getProgress()/100d,"softness",soft.getProgress()/100d);
+                work("正在调整蒙版…",()->{
+                    if(ed.version!=v)throw new IllegalStateException("画布已更新，请重新打开图层");
+                    ed.apply("layer_mask",a);
+                    int nextVersion=ed.version;
+                    for(PhotoLayer next:ed.current.stack().layers())if(next.id()==layer.id())runOnUiThread(()->{shown=next;expected=nextVersion;invalidate();});
+                });
+            }
+            @Override protected void onDraw(Canvas c){
+                Bitmap src=shown.source();float k=Math.min(getWidth()/(float)src.getWidth(),getHeight()/(float)src.getHeight());
+                float w=src.getWidth()*k,h=src.getHeight()*k;
+                rect.set((getWidth()-w)/2,(getHeight()-h)/2,(getWidth()+w)/2,(getHeight()+h)/2);
+                c.save();c.clipRect(rect);int tile=dp(9);
+                for(int y=0;y*tile<h;y++)for(int x=0;x*tile<w;x++){
+                    p.setColor((x+y)%2==0?0xff48504f:0xff323938);
+                    c.drawRect(rect.left+x*tile,rect.top+y*tile,rect.left+(x+1)*tile,rect.top+(y+1)*tile,p);
+                }
+                shown.drawSource(c,rect,Editor.QUALITY);
+                if(stroke!=null){p.setStrokeWidth(size.getProgress()*Math.min(w,h)/100);p.setColor(0xaa9bf5ce);p.setStyle(Paint.Style.STROKE);p.setStrokeCap(Paint.Cap.ROUND);p.setStrokeJoin(Paint.Join.ROUND);c.drawPath(stroke,p);p.setStyle(Paint.Style.FILL);}
+                c.restore();
+            }
+            void point(float x,float y){
+                if(points.length()>=2048)return;
+                float u=Math.max(0,Math.min(1,(x-rect.left)/rect.width())),v=Math.max(0,Math.min(1,(y-rect.top)/rect.height()));
+                points.put(new JSONArray(java.util.Arrays.asList(u,v)));
+                float px=rect.left+u*rect.width(),py=rect.top+v*rect.height();
+                if(points.length()==1){stroke.moveTo(px,py);stroke.lineTo(px+.01f,py);}else stroke.lineTo(px,py);
+            }
+            @Override public boolean onTouchEvent(MotionEvent e){
+                int action=e.getActionMasked();float x=e.getX(),y=e.getY();
+                if(action==MotionEvent.ACTION_DOWN){
+                    if(busy.get()||!rect.contains(x,y))return false;
+                    getParent().requestDisallowInterceptTouchEvent(true);points=new JSONArray();stroke=new Path();point(x,y);
+                }else if(points!=null){
+                    if(action==MotionEvent.ACTION_CANCEL||e.getPointerCount()!=1){points=null;stroke=null;}
+                    else if(action==MotionEvent.ACTION_MOVE){for(int i=0;i<e.getHistorySize();i++)point(e.getHistoricalX(i),e.getHistoricalY(i));point(x,y);}
+                    else if(action==MotionEvent.ACTION_UP){point(x,y);apply(restore.isChecked()?"restore":"hide",points);points=null;stroke=null;performClick();}
+                }
+                invalidate();return true;
+            }
+            @Override public boolean performClick(){super.performClick();return true;}
+        }
+        MaskPad pad=new MaskPad();body.addView(pad,new LinearLayout.LayoutParams(-1,dp(230)));
+        body.addView(action("清除蒙版",false,()->pad.apply("clear",null)));
+        show(dialog().setTitle("图层 "+layer.id()+" · 蒙版").setView(verticalScroll(body)).setPositiveButton("完成",null).create());
     }
     void cutOptions(){
         int version=ed.version;LinearLayout body=line(true);pad(body,20,10,20,10);
