@@ -56,7 +56,7 @@ public final class AndroidSmoke {
         try {
             server.start();
             check(rpc(token,"initialize",args("protocolVersion","2025-03-26")).has("serverInfo"));
-            check(rpc(token,"tools/list",args()).getJSONArray("tools").length()==42);
+            check(rpc(token,"tools/list",args()).getJSONArray("tools").length()==43);
             for(String name:new String[]{"curve","hsl","local_adjust","lasso_adjust","wand_adjust"}){
                 JSONObject a=switch(name){
                     case "curve" -> args("midtones",180);
@@ -68,6 +68,10 @@ public final class AndroidSmoke {
                 check(rpc(token,"tools/call",args("name",name,"arguments",a)).getJSONObject("structuredContent").getString("applied").equals(name));
             }
             check(Color.red(editor.image().getPixel(32,32))>Color.red(editor.image().getPixel(16,32)));
+            Bitmap overlay=Bitmap.createBitmap(16,16,Bitmap.Config.ARGB_8888);overlay.eraseColor(Color.YELLOW);
+            editor.addLayer(overlay,args());int id=editor.current.layer().id();
+            rpc(token,"tools/call",args("name","layer_configure","arguments",args("layer_id",id,"visible",false)));
+            check(!editor.current.layer().visible()&&editor.image().getPixel(32,32)!=Color.YELLOW);
         }finally{server.close();}
         System.out.println("PASS loopback MCP HTTP initialize, tools/list, curve, hsl, local_adjust, lasso_adjust, wand_adjust");
     }
@@ -76,7 +80,7 @@ public final class AndroidSmoke {
         if(argv.length==2 && argv[0].equals("--cutout")){cutout(argv[1]);argv=new String[0];}
         Editor editor=new Editor(new ContextWrapper(null){@Override public Context getApplicationContext(){return this;}});
         Bridge bridge=new Bridge((name,a)->{editor.apply(name,a);return args();});
-        check(bridge.tools().length()==42);
+        check(bridge.tools().length()==43);
         Bitmap b=Bitmap.createBitmap(200,150,Bitmap.Config.ARGB_8888);b.eraseColor(0xff558877);b.setHasAlpha(false);
         for(int y=0;y<150;y++)b.setPixel(100,y,Color.RED);editor.open(b);
         Bitmap tones=Bitmap.createBitmap(2,1,Bitmap.Config.ARGB_8888);
@@ -198,8 +202,30 @@ public final class AndroidSmoke {
         for(String mode:PhotoLayer.MODES)bridge.call("layer_blend",args("blend",mode));
         bridge.call("layer_opacity",args("opacity",0));check(editor.image().getPixel(50,75)==b.getPixel(50,75));
         bridge.call("undo",args());check(editor.current.layer().opacity()==1);
+        editor.open(b);editor.addLayer(layer,args());int bottom=editor.current.layer().id();
+        Bitmap blue=Bitmap.createBitmap(20,20,Bitmap.Config.ARGB_8888);blue.eraseColor(Color.BLUE);
+        editor.addLayer(blue,args());int top=editor.current.layer().id();
+        check(top!=bottom&&editor.current.stack().info().length()==2&&editor.image().getPixel(100,75)==Color.BLUE);
+        int history=editor.backward;
+        bridge.call("layer_configure",args("layer_id",top,"index",2));check(editor.backward==history);
+        bridge.call("layer_configure",args("layer_id",top,"index",1));check(editor.image().getPixel(100,75)==Color.YELLOW);
+        bridge.call("layer_configure",args("layer_id",bottom,"visible",false));check(editor.image().getPixel(100,75)==Color.BLUE);
+        bridge.call("layer_opacity",args("layer_id",top,"opacity",0));check(editor.image().getPixel(100,75)==b.getPixel(100,75));
+        bridge.call("undo",args());check(editor.image().getPixel(100,75)==Color.BLUE);
+        bridge.call("redo",args());check(editor.image().getPixel(100,75)==b.getPixel(100,75));
+        bridge.call("layer_transform",args("layer_id",top,"x",.2));
+        check(editor.current.stack().layers().get(0).x()==.2&&editor.current.layer().id()==bottom);
+        try{bridge.call("layer_configure",args("layer_id",top,"index",3));throw new AssertionError();}catch(IllegalArgumentException expected){}
+        bridge.call("adjust",args("key","brightness","value",20));check(editor.current.stack()==null);
+        bridge.call("undo",args());check(editor.current.stack().layers().size()==2);
+        for(int i=2;i<8;i++)editor.addLayer(blue,args());
+        try{editor.addLayer(blue,args());throw new AssertionError();}catch(IllegalStateException expected){}
+        check(editor.current.stack().layers().size()==8);
+        Bitmap clear=Bitmap.createBitmap(20,20,Bitmap.Config.ARGB_8888);
+        editor.open(clear);editor.addLayer(blue,args("opacity",.5));check(Color.alpha(editor.image().getPixel(10,10))==128);
+        System.out.println("PASS layer targeting, order, visibility, opacity, alpha, no-op, undo/redo, flatten and limits");
         System.out.println("PASS layer editing");
         if(argv.length>0){var hit=editor.commons.search("sunset",3).getJSONObject(0);Bitmap asset=editor.commons.load(hit.getString("asset_id"));editor.addLayer(asset,args());System.out.println("PASS Commons "+asset.getWidth()+" x "+asset.getHeight());}
-        System.out.println("PASS Android Bridge 42 tools, retouch, matte, undo/redo, 9 photo combinations, line validation");
+        System.out.println("PASS Android Bridge 43 tools, retouch, matte, undo/redo, 9 photo combinations, line validation");
     }
 }

@@ -10,6 +10,7 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.CopyOnWriteArrayList;
 import org.json.JSONObject;
+import org.json.JSONArray;
 import static studio.luma.photo.Editor.args;
 
 /** Owns the canvas and MCP transport independently of any Activity window. */
@@ -58,7 +59,7 @@ final class RuntimeSession {
     }
     void stage(String next){phase=next;publish();}
     synchronized void done(){operation="";phase="idle";busy.set(false);publish();}
-    JSONObject status(){Editor.Frame f=ed.current;return args("layer",f!=null&&f.layer()!=null?f.layer().info():JSONObject.NULL,"loaded",f!=null,"busy",busy.get(),"operation",operation,"phase",phase,"width",f==null?0:f.image().getWidth(),"height",f==null?0:f.image().getHeight(),"version",ed.version,"has_edits",ed.hasEdits(),"undo",ed.backward,"redo",ed.forward);}
+    JSONObject status(){Editor.Frame f=ed.current;return args("layer",f!=null&&f.layer()!=null?f.layer().info():JSONObject.NULL,"layers",f==null||f.stack()==null?new JSONArray():f.stack().info(),"loaded",f!=null,"busy",busy.get(),"operation",operation,"phase",phase,"width",f==null?0:f.image().getWidth(),"height",f==null?0:f.image().getHeight(),"version",ed.version,"has_edits",ed.hasEdits(),"undo",ed.backward,"redo",ed.forward);}
     private JSONObject remote(McpServer owner,AttachmentStore files,String name,JSONObject a) throws Exception {
         boolean upload=name.equals("upload_image");
         boolean visible=!name.equals("search_assets")&&!upload&&!name.equals("preview")&&!name.equals("get_result");

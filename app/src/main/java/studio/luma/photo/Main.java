@@ -326,7 +326,7 @@ public final class Main extends Activity {
             case "变换" -> {chip(c,"裁剪",tool.equals("crop"),()->{tool="crop";stage.crop=new RectF(.12f,.12f,.88f,.88f);pages();refresh();});chip(c,"左转",false,()->op("rotate",args("degrees",-90)));chip(c,"右转",false,()->op("rotate",args("degrees",90)));chip(c,"水平翻转",false,()->op("flip",args()));chip(c,"垂直翻转",false,()->op("flip",args("vertical",true)));chip(c,"尺寸",false,this::resize);chip(c,"还原",false,()->op("reset",args()));if(tool.equals("crop")){LinearLayout row=scroll(controls);chip(row,"应用裁剪",false,()->{RectF q=stage.crop;if(q==null)return;op("crop",args("x",q.left,"y",q.top,"width",q.width(),"height",q.height()));tool="";stage.crop=null;stage.reset();pages();refresh();});for(String ratio:new String[]{"1:1","4:5","16:9"})chip(row,ratio,false,()->stage.aspect(ratio));}}
             case "抠图" -> {chip(c,"一键抠图",false,()->op("cutout",args()));chip(c,"证件照·换底",false,this::portrait);chip(c,"精细抠图",false,this::cutOptions);chip(c,"AI 背景虚化",false,()->op("subject_effect",args("effect","blur")));chip(c,"AI 主体彩色",false,()->op("subject_effect",args("effect","mono")));chip(c,"AI 聚光",false,()->op("subject_effect",args("effect","dim")));chip(c,"擦除边缘",tool.equals("brush")&&brush.equals("erase"),()->brush("erase"));chip(c,"恢复边缘",tool.equals("brush")&&brush.equals("restore"),()->brush("restore"));chip(c,"纯色背景",false,()->color("背景颜色",s->op("background",args("color",s))));chip(c,"图片背景",false,()->pick(2));}
             case "画笔" -> {chip(c,"消除杂物",tool.equals("brush")&&brush.equals("heal"),()->brush("heal"));chip(c,"细线消除",tool.equals("brush")&&brush.equals("line"),()->brush("line"));chip(c,"涂鸦",tool.equals("brush")&&brush.equals("draw"),()->brush("draw"));chip(c,"局部马赛克",tool.equals("brush")&&brush.equals("mosaic"),()->brush("mosaic"));chip(c,"局部擦除",tool.equals("brush")&&brush.equals("erase"),()->brush("erase"));chip(c,"笔色",false,()->color("画笔颜色",s->tint=s));}
-            case "添加" -> {chip(c,"搜素材",false,this::searchAssets);chip(c,"调整图层",false,this::layerSettings);chip(c,"添加文字",tool.equals("text"),this::text);chip(c,"叠加图片",false,()->pick(3));chip(c,"图片背景",false,()->pick(2));chip(c,"纯色背景",false,()->color("背景颜色",s->op("background",args("color",s))));}
+            case "添加" -> {chip(c,"搜素材",false,this::searchAssets);chip(c,"图层",false,this::layerSettings);chip(c,"添加文字",tool.equals("text"),this::text);chip(c,"叠加图片",false,()->pick(3));chip(c,"图片背景",false,()->pick(2));chip(c,"纯色背景",false,()->color("背景颜色",s->op("background",args("color",s))));}
         }
         if(tool.equals("brush")){LinearLayout row=scroll(controls);if(brush.equals("erase")||brush.equals("restore"))chip(row,"柔边 "+Math.round(softness*100)+"%",false,()->show(dialog().setTitle("边缘过渡").setItems(new String[]{"硬边","轻柔 25%","柔和 45%","柔和 75%","全柔 100%"},(d,k)->{softness=new double[]{0,.25,.45,.75,1}[k];pages();refresh();}).create()));
             for(double i:new double[]{.2,.5,1,1.2,2,4,8,14,24})chip(row,"笔宽 "+(i==(int)i?String.valueOf((int)i):String.valueOf(i))+"%",Math.abs(size-i/100d)<.0001,()->{size=i/100d;pages();refresh();});}
@@ -371,16 +371,43 @@ public final class Main extends Activity {
         });
     }
     void layerSettings(){
-        if(!hasIdleCanvas())return;int v=ed.version;PhotoLayer l=ed.current.layer();
-        if(l==null){toast("请先叠加图片或搜索素材");return;}
+        if(!hasIdleCanvas())return;
+        Editor.Frame frame=ed.current;int version=ed.version;
+        if(frame.stack()==null){toast("请先叠加图片或搜索素材");return;}
+        var layers=frame.stack().layers();
+        String[] entries=new String[layers.size()];
+        for(int i=0;i<entries.length;i++){
+            int index=entries.length-1-i;PhotoLayer l=layers.get(index);
+            entries[i]="图层 "+l.id()+" · "+(i==0?"顶层":"第 "+(index+1)+" 层")+" · "+(l.visible()?"显示":"隐藏");
+        }
+        show(dialog().setTitle("图片图层 · 从顶到底")
+            .setItems(entries,(d,i)->editLayer(layers.get(layers.size()-1-i),layers.size()-i,layers.size(),version))
+            .setNegativeButton("关闭",null).create());
+    }
+    void editLayer(PhotoLayer l,int position,int count,int version){
+        if(!hasIdleCanvas()||ed.version!=version){toast("画布已改变，请重新打开图层");return;}
         LinearLayout body=line(true);pad(body,20,10,20,10);
-        body.addView(label("调整最近添加的图片。继续叠图或修改画布会合并此层，撤销可恢复。",13,DIM));
+        body.addView(label("图层变更可撤销。调色、画笔和裁剪等画布编辑会合并图片图层。",13,DIM));
+        CheckBox visible=new CheckBox(this);visible.setText("显示此图层");visible.setTextColor(TEXT);
+        visible.setChecked(l.visible());visible.setMinHeight(dp(TOUCH));body.addView(visible);
+        Spinner order=new Spinner(this);
+        if(count>1){
+            String[] orders=new String[count];
+            for(int i=0;i<count;i++)orders[i]=i==0?"最底层（在底图上方）":i==count-1?"最顶层":"从底数第 "+(i+1)+" 层";
+            body.addView(label("排列顺序",14,TEXT));
+            order.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,orders));
+            order.setContentDescription("排列顺序");order.setSelection(position-1);body.addView(order,new LinearLayout.LayoutParams(-1,dp(TOUCH)));
+        }
         SeekBar x=option(body,"水平中心",0,100,(int)Math.round(l.x()*100)),y=option(body,"垂直中心",0,100,(int)Math.round(l.y()*100)),scale=option(body,"适应画布比例",1,400,(int)Math.round(l.scale()*100)),rotation=option(body,"旋转",-360,360,(int)Math.round(l.rotation())),opacity=option(body,"不透明度",0,100,(int)Math.round(l.opacity()*100));
-        body.addView(label("混合模式",14,TEXT));Spinner blend=new Spinner(this);
+        int x0=x.getProgress(),y0=y.getProgress(),s0=scale.getProgress(),r0=rotation.getProgress(),o0=opacity.getProgress();
+        body.addView(label("混合模式",14,TEXT));Spinner blend=new Spinner(this);blend.setContentDescription("混合模式");
         blend.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,PhotoLayer.LABELS));blend.setSelection(java.util.Arrays.asList(PhotoLayer.MODES).indexOf(l.blend()));body.addView(blend,new LinearLayout.LayoutParams(-1,dp(TOUCH)));
-        show(dialog().setTitle("调整顶层").setView(verticalScroll(body)).setNegativeButton("取消",null).setPositiveButton("应用",(d,k)->{
-            JSONObject a=args("x",x.getProgress()/100d,"y",y.getProgress()/100d,"scale",scale.getProgress()/100d,"rotation",rotation.getProgress(),"opacity",opacity.getProgress()/100d,"blend",PhotoLayer.MODES[blend.getSelectedItemPosition()]);
-            work("调整顶层…",()->{if(ed.version!=v)throw new IllegalStateException("画布已改变，请重试");ed.apply("layer_transform",a);});
+        show(dialog().setTitle("调整图层 "+l.id()).setView(verticalScroll(body)).setNegativeButton("取消",null).setPositiveButton("应用",(d,k)->{
+            JSONObject a=args("layer_id",l.id(),"visible",visible.isChecked(),"index",count==1?1:order.getSelectedItemPosition()+1,
+                "x",x.getProgress()==x0?l.x():x.getProgress()/100d,"y",y.getProgress()==y0?l.y():y.getProgress()/100d,
+                "scale",scale.getProgress()==s0?l.scale():scale.getProgress()/100d,"rotation",rotation.getProgress()==r0?l.rotation():rotation.getProgress(),
+                "opacity",opacity.getProgress()==o0?l.opacity():opacity.getProgress()/100d,"blend",PhotoLayer.MODES[blend.getSelectedItemPosition()]);
+            work("正在调整图层…",()->{if(ed.version!=version)throw new IllegalStateException("画布已改变，请重试");ed.apply("layer_configure",a);});
         }).create());
     }
     void cutOptions(){
