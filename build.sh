@@ -37,7 +37,7 @@ mkdir assets
 cp "$SRC"/assets/{sample.jpg,ORT_LICENSE.txt,U2Net-LICENSE.txt,u2netp.onnx} assets/
 "$AAPT" compile --dir "$SRC/res" -o res.zip
 "$AAPT" link --manifest "$SRC/AndroidManifest.xml" -I "$ANDROID" --java gen \
-    --min-sdk-version 29 --target-sdk-version 35 --version-code 21 --version-name 1.9.0-preview10 \
+    --min-sdk-version 29 --target-sdk-version 35 --version-code 22 --version-name 1.9.0-preview11 \
     -A assets -o unsigned.apk res.zip
 mapfile -d '' -t sources < <(find "$SRC/java" gen -name '*.java' -type f -print0 | sort -z)
 javac --release 17 -encoding UTF-8 -proc:none -classpath "$ANDROID:classes.jar" -d classes "${sources[@]}"

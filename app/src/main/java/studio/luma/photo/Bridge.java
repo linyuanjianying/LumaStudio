@@ -20,6 +20,7 @@ final class Bridge implements McpServer.Handler {
         JSONObject layer=Editor.args("type","object","additionalProperties",false,"required",new JSONArray().put("kind"),"properties",Editor.args(
             "kind",titles("rect","oval","path","text"),"x",coord,"y",coord,"width",coord,"height",coord,"radius",coord,"fill",rgb,"gradient",rgb,"stroke",rgb,"weight",range("number",.0001,.3),"rotation",range("number",-360,360),"text",p("string"),"bold",p("boolean"),"closed",p("boolean"),"points",Editor.args("type","array","minItems",2,"maxItems",512,"items",Editor.args("type","array","items",coord,"minItems",2,"maxItems",6))));
         JSONObject path=Editor.args("type","array","minItems",1,"maxItems",2048,"items",Editor.args("type","array","minItems",2,"maxItems",2,"items",coord));
+        JSONObject presetName=Editor.args("type","string","minLength",1,"maxLength",24);
         JSONObject layerId=range("integer",1,Integer.MAX_VALUE);
         JSONObject pose=Editor.args("layer_id",layerId,"x",coord,"y",coord,"scale",range("number",.01,4),"rotation",range("number",-360,360));
         return new JSONArray()
@@ -54,6 +55,9 @@ final class Bridge implements McpServer.Handler {
             .put(def("add_image","将已上传图片叠加到当前画布中央，保留透明度，操作可撤销。",Editor.args("image_id",imageId),"image_id"))
             .put(def("replace_background","用已上传图片填充当前画布底层，居中裁切铺满。请先抠图或擦除以露出背景，操作可撤销。",Editor.args("image_id",imageId),"image_id"))
             .put(def("get_result","只读获取当前成品预览（与 finish 同格式和尺寸上限），返回标准 MCP 图片内容。不保存、不改变画布、不更新悬浮预览。",Editor.args()))
+            .put(def("preset_list","列出本机已存的调色预设和当前画布本次打开以来的全图调色步骤。truncated 表示只保留最近 32 步。",Editor.args()))
+            .put(def("preset_save","将本次打开以来的全图调色、滤镜、曲线和 HSL 按顺序存为新预设。仅用户要求保存预设时调用；不含局部、变形、投影或图层，不覆盖同名。",Editor.args("name",presetName),"name"))
+            .put(def("preset_apply","按名称套用已保存的预设，strength 默认 100，按比例缩放各调色参数。应用会合层，可一次撤销。",Editor.args("name",presetName,"strength",range("integer",0,100)),"name"))
             .put(def("adjust","调色。whites 白场、blacks 黑场、clarity 局部清晰度、dehaze 正去雾负加雾、vibrance 自然饱和、hue 色相±180度，levels 色阶收紧或压缩，gamma 中间调，bulge 鼓包或收缩，twirl 旋涡，均用 -100 至 100。透明前景右下投影 drop_shadow 及 sharpen blur smooth vignette grain 仅 0–100。",Editor.args("key",titles(Editor.ADJ),"value",range("number",-100,100)),"key","value"))
             .put(def("hsl","独立调节一个颜色范围；相邻颜色平滑过渡，灰阶不染色。hue 为色相偏移度数，另外两项为百分比，均默认 0。",Editor.args("channel",titles(Hsl.BANDS),"hue",range("integer",-180,180),"saturation",range("integer",-100,100),"lightness",range("integer",-100,100)),"channel"))
             .put(def("curve","RGB 或单通道曲线；输入 64、128、192 的输出值分别为 shadows、midtones、highlights，范围 0–255，默认不变；两端固定。",Editor.args("channel",titles("rgb","red","green","blue"),"shadows",range("integer",0,255),"midtones",range("integer",0,255),"highlights",range("integer",0,255))))

@@ -62,7 +62,8 @@ final class RuntimeSession {
     JSONObject status(){Editor.Frame f=ed.current;return args("layer",f!=null&&f.layer()!=null?f.layer().info():JSONObject.NULL,"layers",f==null||f.stack()==null?new JSONArray():f.stack().info(),"loaded",f!=null,"busy",busy.get(),"operation",operation,"phase",phase,"width",f==null?0:f.image().getWidth(),"height",f==null?0:f.image().getHeight(),"version",ed.version,"has_edits",ed.hasEdits(),"undo",ed.backward,"redo",ed.forward);}
     private JSONObject remote(McpServer owner,AttachmentStore files,String name,JSONObject a) throws Exception {
         boolean upload=name.equals("upload_image");
-        boolean visible=!name.equals("search_assets")&&!upload&&!name.equals("preview")&&!name.equals("get_result");
+        boolean catalog=name.equals("preset_list")||name.equals("preset_save");
+        boolean visible=!catalog&&!name.equals("search_assets")&&!upload&&!name.equals("preview")&&!name.equals("get_result");
         synchronized(this){
             requireSession(owner);
             if(name.equals("status"))return Bridge.text(status());
@@ -78,6 +79,7 @@ final class RuntimeSession {
         try {result=worker.submit(()->{
             try {
                 requireSession(owner);
+                if(catalog)return Bridge.text(ed.presets().tool(ed,name,a));
                 if(name.equals("preview"))return Bridge.preview(ed.image());
                 if(name.equals("get_result")){
                     var image=ed.image();

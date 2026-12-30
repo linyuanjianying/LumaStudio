@@ -56,7 +56,7 @@ public final class AndroidSmoke {
         try {
             server.start();
             check(rpc(token,"initialize",args("protocolVersion","2025-03-26")).has("serverInfo"));
-            check(rpc(token,"tools/list",args()).getJSONArray("tools").length()==47);
+            check(rpc(token,"tools/list",args()).getJSONArray("tools").length()==50);
             JSONObject perspective=Perspective.args(new float[]{.25f,.125f,.75f,.125f,.75f,.875f,.25f,.875f},"auto");
             check(rpc(token,"tools/call",args("name","perspective","arguments",perspective)).getJSONObject("structuredContent").getString("applied").equals("perspective"));
             check(editor.image().getWidth()==32&&editor.image().getHeight()==48);
@@ -217,7 +217,59 @@ public final class AndroidSmoke {
         bridge.call("undo",args());check(editor.current==layers&&editor.current.stack()!=null);
         System.out.println("PASS perspective: exact crop, analytic trapezoid × 4 ratios, alpha, layers, restore, project, errors and undo/redo");
     }
+    static void presets(java.io.File dir)throws Exception {
+        Editor ed=new Editor(new ContextWrapper(null){
+            @Override public Context getApplicationContext(){return this;}
+            @Override public java.io.File getFilesDir(){return dir;}
+            @Override public java.io.File getCacheDir(){return dir;}
+        });
+        Bridge bridge=new Bridge((op,a)->{
+            if(op.equals("preset_save")||op.equals("preset_list"))return Bridge.text(ed.presets().tool(ed,op,a));
+            ed.apply(op,a);return Bridge.text(args("ok",true));
+        });
+        Bitmap src=Bitmap.createBitmap(80,60,Bitmap.Config.ARGB_8888);
+        for(int y=0;y<60;y++)for(int x=0;x<80;x++)src.setPixel(x,y,Color.argb(x<40?255:110,3*x,y*4,67));
+        ed.open(src);JSONObject param=args("key","brightness","value",8.5);
+        bridge.call("adjust",param);param.put("value",-54);
+        bridge.call("filter",args("key","warm","strength",65));
+        bridge.call("curve",args("channel","red","midtones",160));
+        bridge.call("hsl",args("channel","yellow","hue",12,"lightness",9));
+        bridge.call("adjust",args("key","brightness","value",-10));
+        Bitmap corrected=ed.image();Recipe recipe=ed.current.recipe();check(recipe.steps.size()==5&&recipe.steps.get(0).x()==8.5);
+        bridge.call("undo",args());check(ed.current.recipe().steps.size()==4);bridge.call("redo",args());check(ed.current.recipe()==recipe);
+        bridge.call("resize",args("width",65,"height",45));check(ed.current.recipe()==recipe);
+        bridge.call("local_adjust",args("key","contrast","x",.1,"y",.3,"width",.3,"height",.2,"value",35));check(ed.current.recipe()==recipe);
+        bridge.call("adjust",args("key","bulge","value",40));check(ed.current.recipe()==recipe);
+        String token=java.util.UUID.randomUUID().toString();McpServer server=new McpServer(token,bridge);
+        JSONObject n=args("name","试用调色");
+        try{
+            server.start();
+            JSONObject saved=rpc(token,"tools/call",args("name","preset_save","arguments",n)).getJSONObject("structuredContent");
+            check(saved.getBoolean("saved")&&saved.getJSONArray("steps").length()==5);
+            try{bridge.call("preset_save",n);throw new AssertionError();}catch(IllegalArgumentException expected){}
+            ed.open(src);JSONObject list=rpc(token,"tools/call",args("name","preset_list","arguments",args())).getJSONObject("structuredContent");
+            check(list.getJSONArray("presets").length()==1&&list.getJSONArray("current_steps").length()==0);
+            check(new Presets(dir).get("试用调色").steps.equals(recipe.steps));
+            bridge.call("preset_apply",args("name","试用调色","strength",0));check(ed.backward==0&&ed.image()==src);
+            check(rpc(token,"tools/call",args("name","preset_apply","arguments",n)).getJSONObject("structuredContent").getBoolean("ok"));
+            check(ed.image().sameAs(corrected)&&ed.current.recipe().steps.equals(recipe.steps)&&ed.backward==1);
+            bridge.call("undo",args());check(ed.current.recipe().empty()&&ed.image()==src&&!src.isRecycled());
+            bridge.call("redo",args());bridge.call("reset",args());check(ed.current.recipe().empty());
+            bridge.call("undo",args());check(ed.current.recipe().steps.size()==5);
+            ed.open(src);bridge.call("preset_apply",args("name","试用调色","strength",50));
+            check(!ed.image().sameAs(corrected)&&ed.current.recipe().steps.get(0).x()==4.25);
+            ed.addLayer(src,args());Editor.Frame layers=ed.current;bridge.call("preset_apply",n);check(ed.current.stack()==null);
+            bridge.call("undo",args());check(ed.current==layers);
+            for(int i=0;i<34;i++)bridge.call("adjust",args("key","contrast","value",1));
+            check(ed.current.recipe().truncated&&ed.current.recipe().steps.size()==Recipe.LIMIT);
+            try{bridge.call("preset_save",args("name","超长"));throw new AssertionError();}catch(IllegalStateException expected){}
+            try{Recipe.read(new JSONArray("[{\"op\":\"export\"}]"));throw new AssertionError();}catch(IllegalArgumentException expected){}
+            ed.presets().remove("试用调色",recipe);check(ed.presets().list().isEmpty());
+            System.out.println("PASS presets: HTTP save/list/apply, persistence, ordered repeated edits, strength, local exclusions, undo/redo, layers, truncation and validation");
+        }finally{server.close();}
+    }
     static void run(String[] argv)throws Exception {
+        if(argv.length==2&&argv[0].equals("--presets")){presets(new java.io.File(argv[1]));return;}
         if(argv.length==2&&argv[0].equals("--project")){
             try(var input=new java.io.FileInputStream(argv[1])){
                 var image=Project.read(input).frame().image();
@@ -228,7 +280,7 @@ public final class AndroidSmoke {
         if(argv.length==2 && argv[0].equals("--cutout")){cutout(argv[1]);argv=new String[0];}
         Editor editor=new Editor(new ContextWrapper(null){@Override public Context getApplicationContext(){return this;}});
         Bridge bridge=new Bridge((name,a)->{editor.apply(name,a);return args();});
-        check(bridge.tools().length()==47);
+        check(bridge.tools().length()==50);
         perspective(editor,bridge);
         level(editor,bridge);
         stamp(editor,bridge);
@@ -425,6 +477,6 @@ public final class AndroidSmoke {
         check(reopened.current.stack()==null&&reopened.current.restore().sameAs(editor.current.restore())&&reopened.original.sameAs(odd)&&reopened.image().sameAs(editor.image()));
         System.out.println("PASS .luma: pixel roundtrip, odd mask stride, hidden layers, transforms, re-edit, history reset, corruption rollback, restore");
         if(argv.length>0){var hit=editor.commons.search("sunset",3).getJSONObject(0);Bitmap asset=editor.commons.load(hit.getString("asset_id"));editor.addLayer(asset,args());System.out.println("PASS Commons "+asset.getWidth()+" x "+asset.getHeight());}
-        System.out.println("PASS Android Bridge 47 tools, retouch, matte, undo/redo, 9 photo combinations, line validation");
+        System.out.println("PASS Android Bridge 50 tools, retouch, matte, undo/redo, 9 photo combinations, line validation");
     }
 }

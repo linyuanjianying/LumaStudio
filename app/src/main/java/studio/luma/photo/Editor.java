@@ -20,7 +20,8 @@ final class Editor {
     volatile int version, backward, forward;
     final ArrayDeque<Frame> undo=new ArrayDeque<>(),redo=new ArrayDeque<>();
     final Commons commons=new Commons();
-    record Frame(Bitmap image, Bitmap restore,LayerStack stack) {
+    record Frame(Bitmap image, Bitmap restore,LayerStack stack,Recipe recipe) {
+        Frame(Bitmap image,Bitmap restore,LayerStack stack){this(image,restore,stack,Recipe.EMPTY);}
         Frame(Bitmap image,Bitmap restore){this(image,restore,null);}
         PhotoLayer layer(){return stack==null?null:stack.top();}
         long account(java.util.IdentityHashMap<Bitmap,Boolean> seen){
@@ -38,7 +39,14 @@ final class Editor {
         if(stack==null)stack=new LayerStack(b,java.util.List.of());
         commitLayer(stack.add(PhotoLayer.add(nextLayerId,src).edit(a)));nextLayerId++;
     }
-    void commitLayer(LayerStack stack){if(!stack.equals(current.stack))push(new Frame(stack.render(),current.restore,stack));}
+    void commitLayer(LayerStack stack){if(!stack.equals(current.stack))push(new Frame(stack.render(),current.restore,stack,current.recipe));}
+    Presets presets(){return new Presets(ctx.getFilesDir());}
+    void applyRecipe(Recipe extra){
+        Bitmap b=image();if(extra.empty())return;
+        Recipe combined=current.recipe.append(extra);
+        Bitmap result=extra.render(b,()->false);
+        if(result!=b)push(new Frame(result,current.restore,null,combined));
+    }
     Editor(Context ctx){this.ctx=ctx.getApplicationContext();}
     static Bitmap decode(ImageDecoder.Source source) throws IOException {
         return ImageDecoder.decodeBitmap(source,(d,i,s)->{
@@ -83,6 +91,9 @@ final class Editor {
         Bitmap b=image(), out;
         Bitmap restore=current.restore;
         switch(op){
+            case "preset_apply" -> {
+                applyRecipe(presets().get(a.getString("name")).scaled(integer(a,"strength",100,0,100)));return;
+            }
             case "layer_mask" -> {
                 if(current.stack==null)throw new IllegalStateException("请先添加图片图层");
                 commitLayer(current.stack.mask(a));return;
@@ -134,7 +145,11 @@ final class Editor {
             case "reset" -> {out=original;restore=null;}
             default -> throw new IllegalArgumentException("未知编辑操作："+op);
         }
-        if(out!=b||restore!=current.restore)push(new Frame(out,restore));
+        Recipe recipe=current.recipe;
+        if(op.equals("reset"))recipe=Recipe.EMPTY;
+        else if(op.equals("curve")||op.equals("hsl")||op.equals("filter")||
+                (op.equals("adjust")&&Recipe.supported(a.getString("key"))))recipe=recipe.add(Recipe.Step.read(op,a));
+        if(out!=b||restore!=current.restore||recipe!=current.recipe)push(new Frame(out,restore,null,recipe));
     }
     void composite(Bitmap replacement, boolean foreground) {
         Bitmap b=image(), out=blank(b); Canvas c=new Canvas(out);
@@ -149,13 +164,13 @@ final class Editor {
             c.drawBitmap(replacement,null,new RectF((b.getWidth()-w)/2,(b.getHeight()-h)/2,(b.getWidth()+w)/2,(b.getHeight()+h)/2),QUALITY);
             c.drawBitmap(b,0,0,QUALITY);
         }
-        push(new Frame(out,current.restore));
+        push(new Frame(out,current.restore,null,current.recipe));
     }
     private void transform(int width,int height,Matrix matrix,boolean crop){
         Bitmap result=render(image(),width,height,matrix,crop),restore=current.restore;
         try{if(restore!=null)restore=render(restore,width,height,matrix,crop);}
         catch(RuntimeException|OutOfMemoryError failure){result.recycle();throw failure;}
-        push(new Frame(result,restore));
+        push(new Frame(result,restore,null,current.recipe));
     }
     static void drawWarp(Canvas canvas,Bitmap source,Matrix matrix){
         // Only evaluate the selected output rectangle, even if the homography has a pole outside it.
