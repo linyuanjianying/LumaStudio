@@ -73,28 +73,38 @@ final class Studio {
         for(int shift=0;shift<=24;shift+=8){int x=(a>>>shift)&255,y=(b>>>shift)&255;result|=Math.round(x+(y-x)*k)<<shift;}
         return result;
     }
-    static Bitmap patch(Bitmap b,String op,JSONObject a)throws JSONException{
-        Rect r=box(b,a);int w=r.width(),h=r.height(),x=r.left,y=r.top;
-        if(op.equals("local_adjust")){
-            String key=a.getString("key");float value=(float)num(a,"value",0,-100,100);
-            float f=(float)num(a,"feather",.08,0,.5)*Math.min(w,h);
-            if(value==0&&java.util.Arrays.asList(Editor.ADJ).contains(key))return b;
-            Bitmap part=Bitmap.createBitmap(b,x,y,w,h);
+    static Bitmap localAdjust(Bitmap b,JSONObject a)throws JSONException {
+        String key=a.getString("key");float value=(float)num(a,"value",0,-100,100);
+        double feather=num(a,"feather",.08,0,.5);
+        SelectionMask mask=a.has("points")?new SelectionMask(b,a.getJSONArray("points"),feather):null;
+        Rect r=mask==null?box(b,a):mask.bounds;
+        int w=r.width(),h=r.height(),x=r.left,y=r.top;
+        if(value==0&&java.util.Arrays.asList(Editor.ADJ).contains(key))return b;
+        float f=(float)(feather*Math.min(w,h));
+        Bitmap part=Bitmap.createBitmap(b,x,y,w,h);
+        try{
+            Bitmap adjusted=Effects.adjust(part,key,value);
             try{
-                Bitmap adjusted=Effects.adjust(part,key,value);
-                try{
-                    Bitmap out=copy(b);out.setHasAlpha(true);
-                    int[] row=new int[w],old=new int[w];
-                    for(int j=0;j<h;j++){
-                        adjusted.getPixels(row,0,w,0,j,w,1);
-                        if(f>0){b.getPixels(old,0,w,x,y+j,w,1);
-                            for(int i=0;i<w;i++){float d=Math.min(Math.min(i,w-1-i),Math.min(j,h-1-j))+.5f;if(d<f)row[i]=blend(old[i],row[i],d/f);}}
-                        out.setPixels(row,0,w,x,y+j,w,1);
+                Bitmap out=copy(b);out.setHasAlpha(true);
+                int[] row=new int[w],old=new int[w];
+                for(int j=0;j<h;j++){
+                    adjusted.getPixels(row,0,w,0,j,w,1);
+                    if(mask!=null||f>0){
+                        b.getPixels(old,0,w,x,y+j,w,1);
+                        for(int i=0;i<w;i++){
+                            float k=mask!=null?mask.weight(i,j):Math.min(1,(Math.min(Math.min(i,w-1-i),Math.min(j,h-1-j))+.5f)/f);
+                            if(k<1)row[i]=k==0?old[i]:blend(old[i],row[i],k);
+                        }
                     }
-                    return out;
-                }finally{if(adjusted!=part)adjusted.recycle();}
-            }finally{if(part!=b)part.recycle();}
-        }
+                    out.setPixels(row,0,w,x,y+j,w,1);
+                }
+                return out;
+            }finally{if(adjusted!=part)adjusted.recycle();}
+        }finally{if(part!=b)part.recycle();}
+    }
+    static Bitmap patch(Bitmap b,String op,JSONObject a)throws JSONException{
+        if(op.equals("local_adjust")||op.equals("lasso_adjust"))return localAdjust(b,a);
+        Rect r=box(b,a);int w=r.width(),h=r.height(),x=r.left,y=r.top;
         Bitmap out=copy(b);out.setHasAlpha(true);Canvas c=new Canvas(out);
         Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);p.setBlendMode(BlendMode.SRC);
         boolean text=op.equals("replace_text");String bg=text?"background":"color";

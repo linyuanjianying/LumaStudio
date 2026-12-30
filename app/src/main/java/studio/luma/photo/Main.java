@@ -259,7 +259,7 @@ public final class Main extends Activity {
             meta.setText(String.format(java.util.Locale.ROOT,"%d × %d",b.getWidth(),b.getHeight()));
             String hint=running?switch(session.phase){case "segmenting" -> "正在离线识别主体…";case "saving" -> "正在保存…";
                 case "previewing" -> "正在生成预览…";case "editing" -> PreviewController.label(session.operation)+"…";default -> session.phase;}
-                :stage.comparing?"原图 · 再点对比键可返回编辑图":switch(tool){case "crop" -> "拖出裁剪框，或选择一个比例";case "selection" -> "拖出选区，或使用快捷范围，再点预览调节";case "text" -> "点按画布，放置文字";case "brush" -> switch(brush){case "line" -> "从细线一端拖到另一端，松手修补";case "heal" -> "涂满杂物并略超边缘，松手修补";case "erase","restore" -> (brush.equals("erase")?"擦除":"恢复")+" · 柔边 "+Math.round(softness*100)+"%";default -> "在需要修饰的位置涂画";};default -> "双指缩放 · 放大后拖动查看";};
+                :stage.comparing?"原图 · 再点对比键可返回编辑图":switch(tool){case "crop" -> "拖出裁剪框，或选择一个比例";case "selection" -> stage.lassoMode?"沿轮廓画一圈，松手自动闭合":"拖出选区，或使用快捷范围，再点预览调节";case "text" -> "点按画布，放置文字";case "brush" -> switch(brush){case "line" -> "从细线一端拖到另一端，松手修补";case "heal" -> "涂满杂物并略超边缘，松手修补";case "erase","restore" -> (brush.equals("erase")?"擦除":"恢复")+" · 柔边 "+Math.round(softness*100)+"%";default -> "在需要修饰的位置涂画";};default -> "双指缩放 · 放大后拖动查看";};
             if(!android.text.TextUtils.equals(status.getText(),hint))status.setText(hint);
             status.setTextColor(running||stage.comparing?MINT:DIM);
         }
@@ -297,13 +297,17 @@ public final class Main extends Activity {
                 chip(c,"RGB 曲线",false,this::curve);
                 chip(c,"HSL 分色",false,this::hsl);
                 chip(c,"局部调色",tool.equals("selection"),()->{
-                    tool="selection";stage.selectionVersion=ed.version;stage.crop=new RectF(.25f,.25f,.75f,.75f);
+                    tool="selection";stage.lassoMode=false;stage.polygon=stage.drawing=null;stage.selectionVersion=ed.version;stage.crop=new RectF(.25f,.25f,.75f,.75f);
                     pages();refresh();
                 });
                 if(tool.equals("selection")){
                     LinearLayout row=scroll(controls);
                     chip(row,"预览调节",false,this::localAdjust);
-                    chip(row,"快捷范围",false,this::selectionPresets);
+                    chip(row,stage.lassoMode?"矩形":"自由套索",false,()->{
+                        stage.lassoMode=!stage.lassoMode;stage.drawing=stage.polygon=null;
+                        pages();refresh();
+                    });
+                    if(!stage.lassoMode)chip(row,"快捷范围",false,this::selectionPresets);
                     chip(row,"退出选区",false,()->{tool="";stage.crop=null;pages();refresh();});
                 }
                 for(int i=0;i<titles.length;i++) {
@@ -422,15 +426,21 @@ public final class Main extends Activity {
         }).create());
     }
     void localAdjust(){
-        if(stage.crop==null||stage.selectionVersion!=ed.version)return;
-        RectF q=new RectF(stage.crop);
-        colorControls("局部调色","local_adjust",new String[]{"亮度","曝光","对比","饱和","色温"},
+        if(stage.selectionVersion!=ed.version)return;
+        boolean lasso=stage.lassoMode;
+        JSONArray points=stage.polygon;
+        if(lasso&&points==null){toast("请先沿轮廓圈出选区");return;}
+        if(!lasso&&stage.crop==null)return;
+        RectF q=lasso?null:new RectF(stage.crop);
+        String operation=lasso?"lasso_adjust":"local_adjust";
+        colorControls(lasso?"套索调色":"局部调色",operation,new String[]{"亮度","曝光","对比","饱和","色温"},
             new String[]{"brightness","exposure","contrast","saturation","temperature"},
             new String[]{"强度","羽化（%）"},new int[]{-100,0},new int[]{100,50},new int[]{0,8},
-            "调节项目","只修改框内像素。羽化让效果向选区边缘逐渐减弱。",
-            (key,v)->args("key",key,"value",v[0],"feather",v[1]/100d,"x",q.left,"y",q.top,
+            "调节项目","只修改选区内像素。羽化让效果向选区边缘逐渐减弱。",
+            (key,v)->lasso?args("key",key,"value",v[0],"feather",v[1]/100d,"points",points):
+                args("key",key,"value",v[0],"feather",v[1]/100d,"x",q.left,"y",q.top,
                 "width",(double)q.right-q.left,"height",(double)q.bottom-q.top),
-            (b,c,v,a)->Studio.patch(b,"local_adjust",a));
+            (b,c,v,a)->Studio.patch(b,operation,a));
     }
     interface ColorPreview { Bitmap render(Bitmap source,String channel,int[] values,JSONObject a)throws JSONException; }
     void curve(){
@@ -655,10 +665,10 @@ public final class Main extends Activity {
     void startMcp(){session.starting=true;showMcpWhenStarted=true;refresh();McpForeground.start(this);}
     final class Stage extends View {
         final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG); final RectF imageRect=new RectF();
-        boolean comparing, pinching; RectF crop; JSONArray pending; String caption; Path trail; float sx,sy,ox,oy,z=1,dx,dy; int lastW,lastH,selectionVersion; final ScaleGestureDetector pinch;
+        boolean comparing, pinching, lassoMode; RectF crop; JSONArray pending,polygon,drawing; String caption; Path trail; float sx,sy,ox,oy,z=1,dx,dy; int lastW,lastH,selectionVersion; final ScaleGestureDetector pinch;
         Stage(){super(Main.this);setContentDescription("照片画布");pinch=new ScaleGestureDetector(Main.this,new ScaleGestureDetector.SimpleOnScaleGestureListener(){@Override public boolean onScale(ScaleGestureDetector d){z=Math.max(1,Math.min(5,z*d.getScaleFactor()));if(z==1){dx=0;dy=0;}invalidate();return true;}});}
         void fit(){z=1;dx=dy=0;invalidate();}
-        void reset(){comparing=false;pinching=false;crop=null;pending=null;trail=null;caption=null;imageRect.setEmpty();lastW=lastH=0;fit();}
+        void reset(){comparing=false;pinching=false;crop=null;polygon=drawing=null;pending=null;trail=null;caption=null;imageRect.setEmpty();lastW=lastH=0;fit();}
         @Override protected void onDraw(Canvas c){super.onDraw(c);Editor.Frame f=ed.current;if(f==null)return;Bitmap b=comparing?ed.original:f.image();if(b==null)return;
             int w=b.getWidth(),h=b.getHeight();if(!comparing&&(lastW!=w||lastH!=h)){lastW=w;lastH=h;z=1;dx=dy=0;}
             float k=Math.min(Math.max(1,getWidth()-dp(26))/(float)w,Math.max(1,getHeight()-dp(20))/(float)h)*z;
@@ -667,12 +677,37 @@ public final class Main extends Activity {
             for(int j=startY;j<ny;j++)for(int i=startX;i<nx;i++){p.setColor((i+j)%2==0?0xff48504f:0xff323938);float x=px+i*tile,y=py+j*tile;c.drawRect(x,y,x+tile,y+tile,p);}
             p.setColor(Color.WHITE);c.drawBitmap(b,null,imageRect,p);
             if(!comparing&&trail!=null&&tool.equals("brush")){p.setStrokeWidth((float)size*Math.min(imageRect.width(),imageRect.height()));p.setStyle(Paint.Style.STROKE);p.setStrokeCap(Paint.Cap.ROUND);p.setStrokeJoin(Paint.Join.ROUND);p.setColor(brush.equals("draw")?Color.parseColor(tint):0xaa9bf5ce);c.drawPath(trail,p);p.setStyle(Paint.Style.FILL);}
-            if(!comparing&&crop!=null&&(tool.equals("crop")||tool.equals("selection"))){float l=px+crop.left*imageRect.width(),r=px+crop.right*imageRect.width(),t=py+crop.top*imageRect.height(),bt=py+crop.bottom*imageRect.height();p.setColor(0x99101314);c.drawRect(px,py,imageRect.right,t,p);c.drawRect(px,bt,imageRect.right,imageRect.bottom,p);c.drawRect(px,t,l,bt,p);c.drawRect(r,t,imageRect.right,bt,p);p.setColor(MINT);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(1));c.drawRect(l,t,r,bt,p);p.setColor(0x99ffffff);if(tool.equals("crop"))for(int i=1;i<3;i++){float x=l+(r-l)*i/3,y=t+(bt-t)*i/3;c.drawLine(x,t,x,bt,p);c.drawLine(l,y,r,y,p);}p.setStyle(Paint.Style.FILL);}
+            if(!comparing&&crop!=null&&(tool.equals("crop")||(tool.equals("selection")&&!lassoMode))){float l=px+crop.left*imageRect.width(),r=px+crop.right*imageRect.width(),t=py+crop.top*imageRect.height(),bt=py+crop.bottom*imageRect.height();p.setColor(0x99101314);c.drawRect(px,py,imageRect.right,t,p);c.drawRect(px,bt,imageRect.right,imageRect.bottom,p);c.drawRect(px,t,l,bt,p);c.drawRect(r,t,imageRect.right,bt,p);p.setColor(MINT);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(1));c.drawRect(l,t,r,bt,p);p.setColor(0x99ffffff);if(tool.equals("crop"))for(int i=1;i<3;i++){float x=l+(r-l)*i/3,y=t+(bt-t)*i/3;c.drawLine(x,t,x,bt,p);c.drawLine(l,y,r,y,p);}p.setStyle(Paint.Style.FILL);}
+            if(!comparing&&tool.equals("selection")&&lassoMode)drawLasso(c);
             p.setColor(0x26ffffff);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(1));
             c.drawRect(imageRect.left+.5f,imageRect.top+.5f,imageRect.right-.5f,imageRect.bottom-.5f,p);p.setStyle(Paint.Style.FILL);
             c.restore();
         }
         void aspect(String ratio){Bitmap b=ed.image();String[] parts=ratio.split(":");float k=Float.parseFloat(parts[0])/Float.parseFloat(parts[1])*b.getHeight()/b.getWidth();float w=Math.min(.98f,.98f*k),h=w/k;crop=new RectF((1-w)/2,(1-h)/2,(1+w)/2,(1+h)/2);invalidate();}
+        void drawLasso(Canvas c){
+            JSONArray points=drawing!=null?drawing:polygon;
+            if(points==null||points.length()<2)return;
+            Path outline=new Path();outline.setFillType(Path.FillType.EVEN_ODD);
+            for(int i=0;i<points.length();i++){
+                JSONArray pt=points.optJSONArray(i);
+                float x=imageRect.left+(float)pt.optDouble(0)*imageRect.width();
+                float y=imageRect.top+(float)pt.optDouble(1)*imageRect.height();
+                if(i==0)outline.moveTo(x,y);else outline.lineTo(x,y);
+            }
+            if(drawing==null){outline.close();p.setColor(0x339bf5ce);c.drawPath(outline,p);}
+            p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(2));p.setColor(MINT);c.drawPath(outline,p);p.setStyle(Paint.Style.FILL);
+        }
+        void lassoPoint(float u,float v){
+            int n=drawing.length();
+            if(n>0){JSONArray prev=drawing.optJSONArray(n-1);
+                if(Math.hypot((u-prev.optDouble(0))*imageRect.width(),(v-prev.optDouble(1))*imageRect.height())<dp(2))return;
+            }
+            if(n==SelectionMask.LIMIT){
+                JSONArray reduced=new JSONArray();for(int i=0;i<n;i+=2)reduced.put(drawing.optJSONArray(i));
+                drawing=reduced;
+            }
+            drawing.put(new JSONArray(java.util.Arrays.asList(u,v)));
+        }
         void dragBox(float u,float v){
             if(Math.abs(u-sx)>.02&&Math.abs(v-sy)>.02)
                 crop=new RectF(Math.min(u,sx),Math.min(v,sy),Math.max(u,sx),Math.max(v,sy));
@@ -695,11 +730,14 @@ public final class Main extends Activity {
         }
         @Override public boolean onTouchEvent(android.view.MotionEvent e){
             if(ed.current==null||busy.get()||comparing)return false;int a=e.getActionMasked();float x=e.getX(),y=e.getY();
-            pinch.onTouchEvent(e);if(e.getPointerCount()>1){pinching=true;pending=null;trail=null;invalidate();return true;}if(pinching){if(a==1||a==3)pinching=false;return true;}
+            pinch.onTouchEvent(e);if(e.getPointerCount()>1){pinching=true;drawing=null;pending=null;trail=null;invalidate();return true;}if(pinching){if(a==1||a==3)pinching=false;return true;}
             if(imageRect.isEmpty())return false;float u=Math.max(0,Math.min(1,(x-imageRect.left)/imageRect.width())),v=Math.max(0,Math.min(1,(y-imageRect.top)/imageRect.height()));
-            if(a==0){if(!imageRect.contains(x,y))return false;sx=u;sy=v;ox=x;oy=y;brushVersion=ed.version;if(tool.equals("brush")){pending=new JSONArray().put(new JSONArray(java.util.Arrays.asList(u,v)));trail=new Path();trail.moveTo(x,y);trail.lineTo(x+.01f,y);}}
-            else if(a==2){if(brushVersion!=ed.version){pending=null;trail=null;return true;}if(tool.equals("brush")&&pending!=null&&pending.length()<2048){addPoint(u,v);}else if(tool.equals("crop")||tool.equals("selection")){dragBox(u,v);}else if(tool.isEmpty()&&z>1){dx+=x-ox;dy+=y-oy;dx=Math.max(-imageRect.width()/2,Math.min(imageRect.width()/2,dx));dy=Math.max(-imageRect.height()/2,Math.min(imageRect.height()/2,dy));}ox=x;oy=y;}
-            else if(a==1){if(brushVersion==ed.version&&tool.equals("selection"))dragBox(u,v);if(brushVersion==ed.version&&tool.equals("brush")&&pending!=null)commitPen(u,v);else if(brushVersion==ed.version&&tool.equals("text")&&caption!=null){String s=caption;caption=null;tool="";pages();op("text",args("text",s,"x",u,"y",v));}pending=null;trail=null;performClick();}else if(a==3){pending=null;trail=null;}
+            if(a==0){if(!imageRect.contains(x,y))return false;sx=u;sy=v;ox=x;oy=y;brushVersion=ed.version;if(tool.equals("selection")&&lassoMode){drawing=new JSONArray();lassoPoint(u,v);}if(tool.equals("brush")){pending=new JSONArray().put(new JSONArray(java.util.Arrays.asList(u,v)));trail=new Path();trail.moveTo(x,y);trail.lineTo(x+.01f,y);}}
+            else if(a==2){if(brushVersion!=ed.version){pending=null;trail=null;return true;}if(tool.equals("brush")&&pending!=null&&pending.length()<2048){addPoint(u,v);}else if(tool.equals("selection")&&lassoMode){if(drawing!=null)lassoPoint(u,v);}else if(tool.equals("crop")||tool.equals("selection")){dragBox(u,v);}else if(tool.isEmpty()&&z>1){dx+=x-ox;dy+=y-oy;dx=Math.max(-imageRect.width()/2,Math.min(imageRect.width()/2,dx));dy=Math.max(-imageRect.height()/2,Math.min(imageRect.height()/2,dy));}ox=x;oy=y;}
+            else if(a==1){if(brushVersion==ed.version&&tool.equals("selection")){
+                if(lassoMode&&drawing!=null){lassoPoint(u,v);if(drawing.length()>=3)polygon=drawing;}
+                else if(!lassoMode)dragBox(u,v);
+            }drawing=null;if(brushVersion==ed.version&&tool.equals("brush")&&pending!=null)commitPen(u,v);else if(brushVersion==ed.version&&tool.equals("text")&&caption!=null){String s=caption;caption=null;tool="";pages();op("text",args("text",s,"x",u,"y",v));}pending=null;trail=null;performClick();}else if(a==3){drawing=null;pending=null;trail=null;}
             invalidate();return true;
         }
         @Override public boolean performClick(){super.performClick();return true;}
