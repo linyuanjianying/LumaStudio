@@ -40,6 +40,21 @@ public final class Effects {
         return make(out, w, h, src);
     }
 
+    static Bitmap curve(Bitmap src,String channel,int shadows,int midtones,int highlights) {
+        requireBitmap(src);checkPixels(src);
+        int mask=ToneCurve.mask(channel),lut[]=ToneCurve.table(shadows,midtones,highlights);
+        if(shadows==64&&midtones==128&&highlights==192)return src;
+        int w=src.getWidth(),h=src.getHeight();
+        Bitmap result=Bitmap.createBitmap(w,h,Config.ARGB_8888);result.setDensity(src.getDensity());
+        int[] row=new int[w];
+        for(int y=0;y<h;y++) {
+            src.getPixels(row,0,w,0,y,w,1);
+            for(int x=0;x<w;x++)row[x]=ToneCurve.apply(row[x],mask,lut);
+            result.setPixels(row,0,w,0,y,w,1);
+        }
+        return result;
+    }
+
     public static Bitmap filter(Bitmap src, String key, float strength) {
         requireBitmap(src); requireFilterKey(key); range(strength, 0f, 100f, "滤镜强度"); checkPixels(src);
         final int w = src.getWidth(), h = src.getHeight();

@@ -265,7 +265,7 @@ public final class Main extends Activity {
         if(stage.comparing){controls.setAlpha(.48f);toolbar.setAlpha(.48f);}else{controls.setAlpha(1);toolbar.setAlpha(1);}
         stage.invalidate();
     }
-    void state(TextView b,String state){if(Build.VERSION.SDK_INT>=30)b.setStateDescription(state);}
+    void state(View b,String state){if(Build.VERSION.SDK_INT>=30)b.setStateDescription(state);}
     void enabled(View v,boolean enabled){v.setEnabled(enabled);v.setAlpha(enabled?1:.45f);}
     interface Job { void run() throws Exception; }
     void work(String desc,Job job){if(!session.begin("local",desc)){toast("正在处理图片，请稍候");return;}status.setText(desc);refresh();worker.execute(()->{try{job.run();}catch(Exception|OutOfMemoryError e){runOnUiThread(()->toast(e.getMessage()==null?"操作失败或图片太大":e.getMessage()));}finally{session.main.post(session.preview::localChange);session.done();}});}
@@ -293,6 +293,7 @@ public final class Main extends Activity {
         c.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{View parent=(View)v.getParent();tip.setVisibility(r-l>parent.getWidth()-dp(28)?View.VISIBLE:View.GONE);});
         switch(tab){
             case "调色" -> {String[] titles={"亮度","对比","饱和","色温","色调","高光","阴影","曝光","锐化","模糊","柔化","暗角","颗粒","色相","色阶","中间调","鼓包与收缩","旋涡","透明前景投影","白色色阶","黑色色阶","清晰度","去雾","自然饱和"};
+                chip(c,"RGB 曲线",false,this::curve);
                 for(int i=0;i<titles.length;i++) {
                     String title=titles[i], key=Editor.ADJ[i];
                     int low=Effects.minimum(key);
@@ -398,6 +399,81 @@ public final class Main extends Activity {
         l.addView(heading(title,15));if(description!=null){gap(l,4);TextView desc=label(description,13,DIM);desc.setLineSpacing(0,1.22f);l.addView(desc);}return l;
     }
     ScrollView verticalScroll(View content){ScrollView s=new ScrollView(this);s.setFillViewport(false);s.addView(content);return s;}
+    interface ColorPreview { Bitmap render(Bitmap source,String channel,int[] values); }
+    void curve(){
+        colorControls("RGB 曲线","curve",new String[]{"RGB 全通道","红色通道","绿色通道","蓝色通道"},
+            new String[]{"rgb","red","green","blue"},new String[]{"暗部","中间调","亮部"},
+            new String[]{"shadows","midtones","highlights"},new int[]{0,0,0},new int[]{255,255,255},new int[]{64,128,192},
+            (b,c,v)->Effects.curve(b,c,v[0],v[1],v[2]));
+    }
+    void colorControls(String title,String operation,String[] names,String[] channels,String[] labels,
+            String[] keys,int[] min,int[] max,int[] initial,ColorPreview effect){
+        if(!hasIdleCanvas())return;
+        Bitmap full=ed.image();int version=ed.version;
+        float k=Math.min(1f,360f/Math.max(full.getWidth(),full.getHeight()));
+        Bitmap source=Bitmap.createScaledBitmap(full,Math.max(1,Math.round(k*full.getWidth())),Math.max(1,Math.round(k*full.getHeight())),true);
+        LinearLayout body=line(true);pad(body,20,4,20,8);
+        ImageView preview=new ImageView(this);preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        preview.setContentDescription("效果预览");preview.setBackground(Ui.shape(this,CANVAS,10,LINE));
+        preview.setImageBitmap(source);body.addView(preview,new LinearLayout.LayoutParams(-1,dp(136)));
+        Spinner picker=new Spinner(this);picker.setContentDescription("调节通道");
+        ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,names);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);picker.setAdapter(adapter);
+        body.addView(picker,new LinearLayout.LayoutParams(-1,dp(TOUCH)));
+        final SeekBar[] sliders=new SeekBar[keys.length];
+        final TextView[] readings=new TextView[keys.length];
+        for(int i=0;i<keys.length;i++){
+            SeekBar bar=sliders[i]=new SeekBar(this);bar.setId(View.generateViewId());bar.setMax(max[i]-min[i]);
+            bar.setProgress(initial[i]-min[i]);bar.setKeyProgressIncrement(1);
+            bar.setProgressTintList(ColorStateList.valueOf(MINT));bar.setThumbTintList(ColorStateList.valueOf(MINT));
+            bar.setContentDescription(labels[i]);state(bar,""+initial[i]);
+            TextView caption=readings[i]=label(labels[i]+" · "+initial[i],13,DIM);caption.setLabelFor(bar.getId());
+            body.addView(caption);body.addView(bar,new LinearLayout.LayoutParams(-1,dp(TOUCH)));
+        }
+        TextView hint=label("切换通道只预览当前通道；应用后才会修改画布。",13,DIM);body.addView(hint);
+        final java.util.function.Supplier<int[]> read=()->{
+            int[] v=new int[keys.length];for(int i=0;i<v.length;i++)v[i]=sliders[i].getProgress()+min[i];return v;
+        };
+        AlertDialog d=dialog().setTitle(title).setView(verticalScroll(body)).setNegativeButton("取消",null)
+            .setNeutralButton("重置",null).setPositiveButton("应用",(dialog,which)->{
+                if(ed.version!=version){toast("画布已更新，请重新调节");return;}
+                int[] v=read.get();if(java.util.Arrays.equals(v,initial))return;
+                JSONObject a=args("channel",channels[picker.getSelectedItemPosition()]);
+                try{for(int i=0;i<v.length;i++)a.put(keys[i],v[i]);}catch(JSONException e){throw new IllegalStateException(e);}
+                op(operation,a);
+            }).create();
+        final class Render implements Runnable {
+            volatile int revision;
+            public void run(){
+                if(!d.isShowing()||picker.getSelectedItemPosition()<0)return;
+                int ticket=revision;String channel=channels[picker.getSelectedItemPosition()];int[] v=read.get();
+                worker.execute(()->{
+                    if(ticket!=revision)return;
+                    try{
+                        Bitmap b=effect.render(source,channel,v);
+                        runOnUiThread(()->{if(d.isShowing()&&ticket==revision){preview.setImageBitmap(b);hint.setText("切换通道只预览当前通道；应用后才会修改画布。");}else if(b!=source)b.recycle();});
+                    }catch(Exception|OutOfMemoryError ignored){runOnUiThread(()->{if(d.isShowing()&&ticket==revision)hint.setText("暂时无法预览。仍可应用到画布。");});}
+                });
+            }
+            void queue(){revision++;body.removeCallbacks(this);body.postDelayed(this,100);}
+        }
+        Render render=new Render();
+        for(int i=0;i<keys.length;i++){
+            int j=i;
+            sliders[i].setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+                public void onProgressChanged(SeekBar b,int p,boolean user){int v=p+min[j];readings[j].setText(labels[j]+" · "+v);state(b,""+v);render.queue();}
+                public void onStartTrackingTouch(SeekBar b){}
+                public void onStopTrackingTouch(SeekBar b){}
+            });
+        }
+        Runnable reset=()->{for(int i=0;i<keys.length;i++)sliders[i].setProgress(initial[i]-min[i]);};
+        picker.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
+            public void onItemSelected(AdapterView<?> p,View v,int pos,long id){render.queue();}
+            public void onNothingSelected(AdapterView<?> p){}
+        });
+        d.setOnDismissListener(v->{render.revision++;body.removeCallbacks(render);});
+        show(d).getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->reset.run());
+    }
     void slider(String name,int low,int high,int initial,boolean filter,String key){
         if(!hasIdleCanvas())return;
         Bitmap original=ed.image();int version=ed.version;

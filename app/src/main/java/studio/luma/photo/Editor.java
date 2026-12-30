@@ -73,6 +73,8 @@ final class Editor {
             case "subject_effect" -> out=Studio.subject(ctx,b,a);
             case "repair","replace_text","local_adjust" -> out=Studio.patch(b,op,a);
             case "adjust" -> out=Effects.adjust(b,a.getString("key"),(float)num(a,"value",0,-100,100));
+            case "curve" -> out=Effects.curve(b,a.optString("channel","rgb"),integer(a,"shadows",64,0,255),
+                integer(a,"midtones",128,0,255),integer(a,"highlights",192,0,255));
             case "filter" -> out=Effects.filter(b,a.getString("key"),(float)num(a,"strength",100,0,100));
             case "cutout" -> {out=Cutout.run(ctx,b,(float)num(a,"threshold",.5,.05,.95),(float)num(a,"feather",.25,0,1));restore=b;}
             case "rotate" -> {Matrix m=new Matrix();m.setRotate(integer(a,"degrees",90,-270,270));if(integer(a,"degrees",90,-270,270)%90!=0)throw new IllegalArgumentException("支持 90° 的整数倍");out=Bitmap.createBitmap(b,0,0,b.getWidth(),b.getHeight(),m,true);if(restore!=null)restore=Bitmap.createBitmap(restore,0,0,restore.getWidth(),restore.getHeight(),m,true);}

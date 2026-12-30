@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")/.."
 mkdir -p build/qa
 src=app/src/main/java/studio/luma/photo
-javac --release 17 -d build/qa "$src/BrushPixels.java" "$src/PortraitLayout.java" tests/PixelTest.java
+javac --release 17 -d build/qa "$src/BrushPixels.java" "$src/PortraitLayout.java" "$src/ToneCurve.java" tests/PixelTest.java
 java -cp build/qa studio.luma.photo.PixelTest
 sdk=${ANDROID_SDK_ROOT:-/workspace/android-sdk}
 lib=$sdk/platforms/android-35/android.jar
